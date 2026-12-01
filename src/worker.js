@@ -207,16 +207,24 @@ export class World {
 
     const room = url.searchParams.get('room') || 'public';
     if (!ROOM_RE.test(room)) return new Response('Bad room', { status: 400 });
-    if (room === 'public' && !PUBLIC_ENABLED) return new Response('Public world is closed', { status: 403 });
+    const reject = (text) => {
+      const p = new WebSocketPair();
+      const [c, s] = Object.values(p);
+      this.ctx.acceptWebSocket(s);
+      try { s.send(JSON.stringify({ t: 'err', text })); s.close(4001, 'rejected'); } catch (e) {}
+      return new Response(null, { status: 101, webSocket: c });
+    };
+    if (room === 'public' && !PUBLIC_ENABLED) return reject('Public world is closed');
     if (room.startsWith('home:') && room.slice(5) !== id) {
       const ok = await this.ctx.storage.get('a:' + room + ':' + id);
-      if (!ok || ok < Date.now()) return new Response('Not invited', { status: 403 });
+      if (!ok || ok < Date.now()) return reject('Not invited — enter the invite code again');
     }
 
     // same account joining again: drop the old connection
     for (const s of this.socketsOf(id)) { try { s.close(4000, 'Logged in elsewhere'); } catch (e) {} }
-    const inRoom = this.ctx.getWebSockets().filter((s) => { const a = s.deserializeAttachment(); return a && a.rm === room && a.id !== id; });
-    if (room !== 'lobby' && inRoom.length >= (room.startsWith('home:') ? HOME_MAX : MAX_PLAYERS)) return new Response('World is full', { status: 503 });
+    const inRoom = this.ctx.getWebSockets().filter((s) => { const a = s.deserializeAttachment(); return a && a.rm === room && a.id !== id && s.readyState === 1; });
+    const uniqueOthers = new Set(inRoom.map((s) => s.deserializeAttachment().id)).size;
+    if (room !== 'lobby' && uniqueOthers >= (room.startsWith('home:') ? HOME_MAX : MAX_PLAYERS)) return reject('This private world is full (2 players max)');
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
