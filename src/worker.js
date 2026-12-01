@@ -4,7 +4,7 @@
 const enc = new TextEncoder();
 const MAX_PLAYERS = 40;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
-const TOKEN_DAYS = 30;
+const TOKEN_DAYS = 365;
 const PUBLIC_ENABLED = false; // set true later to bring the public world back
 const ROOM_RE = /^(public|lobby|home:[a-z0-9_]{3,16})$/;
 const HOME_MAX = 2; // couple world
@@ -129,7 +129,7 @@ export class World {
     const id = await this.checkToken(token);
     const rec = id && (await this.ctx.storage.get('u:' + id));
     if (!rec) return json({ error: 'Not logged in' }, 401);
-    return json({ name: rec.name, gender: rec.gender });
+    return json({ name: rec.name, gender: rec.gender, token: await this.makeToken(id) }); // refreshed: stays logged in while you keep playing
   }
 
   async authId(request) {
