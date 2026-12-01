@@ -216,7 +216,7 @@ export class World {
     // same account joining again: drop the old connection
     for (const s of this.socketsOf(id)) { try { s.close(4000, 'Logged in elsewhere'); } catch (e) {} }
     const inRoom = this.ctx.getWebSockets().filter((s) => { const a = s.deserializeAttachment(); return a && a.rm === room && a.id !== id; });
-    if (room !== 'lobby' && inRoom.length >= (room.startsWith('home:') ? HOME_MAX - 1 : MAX_PLAYERS)) return new Response('World is full', { status: 503 });
+    if (room !== 'lobby' && inRoom.length >= (room.startsWith('home:') ? HOME_MAX : MAX_PLAYERS)) return new Response('World is full', { status: 503 });
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
