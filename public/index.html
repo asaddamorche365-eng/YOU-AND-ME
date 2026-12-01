@@ -220,7 +220,7 @@ function onWorldMsg(m){
  else if(m.t==='inv'||m.t==='knock'){pushNote(m)}
  else if(m.t==='go'){notify(m.name+' let you in 🌸');enterRoom(m.room)}
  else if(m.t==='no'){notify(m.name+' said not now 🌸')}
- else if(m.t==='err'){notify(m.text)}
+ else if(m.t==='err'){world.lastErr=m.text;notify(m.text)}
  else if(m.t==='join'){addRemote(m);addChat('','🌸 '+m.name+' joined',true);renderPlayers()}
  else if(m.t==='leave'){const p=world.players.get(m.id);if(p)addChat('','👋 '+p.name+' left',true);removeRemote(m.id);renderPlayers()}
  else if(m.t==='p'){const p=world.players.get(m.id);if(p){p.tx=m.x;p.tz=m.z;p.tr=m.r;p.moving=m.w}}
@@ -229,7 +229,7 @@ function onWorldMsg(m){
 function connectWorld(){if(world.stop)return;const proto=location.protocol==='https:'?'wss':'ws';let ws;try{ws=new WebSocket(proto+'://'+location.host+'/ws?token='+encodeURIComponent(world.token)+'&room='+encodeURIComponent(world.room||'public'))}catch(e){say('Cannot connect to world');return}
  world.ws=ws;ws.onopen=()=>{world.open=true;world.opened=true;world.retry=0;world.lastSent='';netStatus('Connected');document.getElementById('onlineBtn').dataset.on='1'};
  ws.onmessage=ev=>{let m;try{m=JSON.parse(ev.data)}catch(e){return}onWorldMsg(m)};
- ws.onclose=e=>{world.open=false;clearRemotes();if(e.code===4000){say('Logged in on another device');world.stop=true;return}if(world.stop)return;world.retry++;if(!world.opened&&world.retry>=2&&world.room!=='lobby'){world.stop=true;goHome();notify('Could not join that world');return}if(world.retry>8){say('Connection lost — log in again');world.stop=true;return}say('Reconnecting…');setTimeout(connectWorld,Math.min(8000,700*world.retry))};
+ ws.onclose=e=>{world.open=false;clearRemotes();if(e.code===4001){world.stop=true;goHome();$w('homeMsg').textContent=world.lastErr||'Could not join that world';return}if(e.code===4000){say('Logged in on another device');world.stop=true;return}if(world.stop)return;world.retry++;if(!world.opened&&world.retry>=2&&world.room!=='lobby'){world.stop=true;goHome();notify('Could not join that world');return}if(world.retry>8){say('Connection lost — log in again');world.stop=true;return}say('Reconnecting…');setTimeout(connectWorld,Math.min(8000,700*world.retry))};
  ws.onerror=()=>{}}
 function startWorld(){const a=window.pcwAuth;if(!a){say('Please log in first');return}
  online=true;onlineRole=a.gender==='girl'?'guest':'host';selectedHero=a.gender;heroName=a.name;
