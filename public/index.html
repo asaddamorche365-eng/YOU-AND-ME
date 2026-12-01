@@ -63,7 +63,7 @@ $('heroLogin').onclick=()=>go('/api/login');$('heroSignup').onclick=()=>go('/api
 $('heroPass').addEventListener('keydown',e=>{if(e.key==='Enter')go('/api/login')});
 $('heroSolo').onclick=()=>{window.heroPlayerName=$('heroName').value.trim()||'Player';window.pcwAuth=null;window.launchPinkGarden(false)};
 $('heroLogout').onclick=()=>{store.del();$('authWelcome').style.display='none';$('authBox').style.display='';msg('')};
-(async()=>{const t=store.get();if(!t)return;try{const r=await fetch('/api/me',{headers:{authorization:'Bearer '+t}});if(!r.ok){store.del();return}const d=await r.json();d.token=t;choose(d.gender);$('welcomeName').textContent='Welcome back, '+d.name+' 💗';$('authBox').style.display='none';$('authWelcome').style.display='';$('heroEnter').onclick=()=>enter(d)}catch(e){}})();
+(async()=>{const t=store.get();if(!t)return;try{const r=await fetch('/api/me',{headers:{authorization:'Bearer '+t}});if(!r.ok){store.del();return}const d=await r.json();d.token=d.token||t;store.set(d.token);choose(d.gender);$('welcomeName').textContent='Welcome back, '+d.name+' 💗';$('authBox').style.display='none';$('authWelcome').style.display='';$('heroEnter').onclick=()=>enter(d);let n=0;const go2=()=>{if(window.showHome)enter(d);else if(++n<100)setTimeout(go2,100)};go2()}catch(e){}})();
 })();
 </script>
 <script>
