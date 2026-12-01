@@ -5,6 +5,11 @@ const enc = new TextEncoder();
 const MAX_PLAYERS = 40;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 const TOKEN_DAYS = 30;
+const PUBLIC_ENABLED = false; // set true later to bring the public world back
+const ROOM_RE = /^(public|lobby|home:[a-z0-9_]{3,16})$/;
+const HOME_MAX = 2; // couple world
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newCode() { const a = crypto.getRandomValues(new Uint8Array(6)); return [...a].map((x) => CODE_CHARS[x % CODE_CHARS.length]).join(''); }
 
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -74,6 +79,9 @@ export class World {
       if (url.pathname === '/api/signup' && request.method === 'POST') return this.signup(request);
       if (url.pathname === '/api/login' && request.method === 'POST') return this.login(request);
       if (url.pathname === '/api/me') return this.me(request);
+      if (url.pathname === '/api/code') return this.myCode(request, false);
+      if (url.pathname === '/api/code/reset' && request.method === 'POST') return this.myCode(request, true);
+      if (url.pathname === '/api/join' && request.method === 'POST') return this.joinByCode(request);
     } catch (e) {
       return json({ error: 'Server error' }, 500);
     }
@@ -124,42 +132,113 @@ export class World {
     return json({ name: rec.name, gender: rec.gender });
   }
 
+  async authId(request) {
+    const token = (request.headers.get('authorization') || '').replace('Bearer ', '');
+    const id = await this.checkToken(token);
+    const rec = id && (await this.ctx.storage.get('u:' + id));
+    return rec ? id : null;
+  }
+
+  async myCode(request, reset) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    let code = await this.ctx.storage.get('mycode:' + id);
+    if (reset && code) { await this.ctx.storage.delete('code:' + code); code = null; }
+    if (!code) {
+      for (let i = 0; i < 10; i++) {
+        const c = newCode();
+        if (!(await this.ctx.storage.get('code:' + c))) { code = c; break; }
+      }
+      if (!code) return json({ error: 'Try again' }, 500);
+      await this.ctx.storage.put('code:' + code, id);
+      await this.ctx.storage.put('mycode:' + id, code);
+    }
+    return json({ code });
+  }
+
+  async joinByCode(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const code = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const lock = (await this.ctx.storage.get('jf:' + id)) || { n: 0, until: 0 };
+    if (lock.until > Date.now()) return json({ error: 'Too many tries. Wait a few minutes.' }, 429);
+    const owner = code && (await this.ctx.storage.get('code:' + code));
+    if (!owner) {
+      lock.n += 1;
+      if (lock.n >= 8) { lock.until = Date.now() + 600000; lock.n = 0; }
+      await this.ctx.storage.put('jf:' + id, lock);
+      return json({ error: 'Invalid invite code' }, 404);
+    }
+    if (lock.n) await this.ctx.storage.delete('jf:' + id);
+    const room = 'home:' + owner;
+    await this.ctx.storage.put('a:' + room + ':' + id, Date.now() + 86400000);
+    return json({ room });
+  }
+
+  async roomTitle(room) {
+    if (room === 'public') return 'Public World';
+    if (room === 'lobby') return 'Home screen';
+    const id = room.slice(5);
+    const r = await this.ctx.storage.get('u:' + id);
+    return (r ? r.name : id) + "'s World";
+  }
+
+  socketsOf(id) {
+    return this.ctx.getWebSockets().filter((s) => s.deserializeAttachment()?.id === id);
+  }
+
+  sendTo(id, msg) {
+    const list = this.socketsOf(id);
+    const str = JSON.stringify(msg);
+    for (const s of list) { try { s.send(str); } catch (e) {} }
+    return list.length > 0;
+  }
+
+  async allow(room, id) {
+    await this.ctx.storage.put('a:' + room + ':' + id, Date.now() + 3600000);
+  }
+
   async handleWs(request, url) {
     if (request.headers.get('upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
     const id = await this.checkToken(url.searchParams.get('token'));
     const rec = id && (await this.ctx.storage.get('u:' + id));
     if (!rec) return new Response('Unauthorized', { status: 401 });
 
-    const sockets = this.ctx.getWebSockets();
-    // same account joining again: drop the old connection
-    for (const s of sockets) {
-      const a = s.deserializeAttachment();
-      if (a && a.id === id) { try { s.close(4000, 'Logged in elsewhere'); } catch (e) {} }
+    const room = url.searchParams.get('room') || 'public';
+    if (!ROOM_RE.test(room)) return new Response('Bad room', { status: 400 });
+    if (room === 'public' && !PUBLIC_ENABLED) return new Response('Public world is closed', { status: 403 });
+    if (room.startsWith('home:') && room.slice(5) !== id) {
+      const ok = await this.ctx.storage.get('a:' + room + ':' + id);
+      if (!ok || ok < Date.now()) return new Response('Not invited', { status: 403 });
     }
-    if (sockets.filter((s) => s.deserializeAttachment()?.id !== id).length >= MAX_PLAYERS)
-      return new Response('World is full', { status: 503 });
+
+    // same account joining again: drop the old connection
+    for (const s of this.socketsOf(id)) { try { s.close(4000, 'Logged in elsewhere'); } catch (e) {} }
+    const inRoom = this.ctx.getWebSockets().filter((s) => { const a = s.deserializeAttachment(); return a && a.rm === room && a.id !== id; });
+    if (room !== 'lobby' && inRoom.length >= (room.startsWith('home:') ? HOME_MAX - 1 : MAX_PLAYERS)) return new Response('World is full', { status: 503 });
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    const me = { id, name: rec.name, g: rec.gender, x: 0, z: 4, r: 0, w: 0, lastChat: 0 };
+    const me = { id, name: rec.name, g: rec.gender, rm: room, x: 0, z: 4, r: 0, w: 0, lastChat: 0, lastKnock: 0 };
     server.serializeAttachment(me);
 
-    const others = this.ctx.getWebSockets()
-      .filter((s) => s !== server)
+    const others = inRoom
       .map((s) => s.deserializeAttachment())
-      .filter((a) => a && a.id !== id)
+      .filter((a) => a && room !== 'lobby')
       .map(({ id, name, g, x, z, r, w }) => ({ id, name, g, x, z, r, w }));
-    const history = (await this.ctx.storage.get('chat')) || [];
-    server.send(JSON.stringify({ t: 'welcome', you: id, players: others, chat: history }));
-    this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, x: me.x, z: me.z, r: 0, w: 0 }, server);
+    const history = room === 'lobby' ? [] : (await this.ctx.storage.get('chat:' + room)) || [];
+    server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history }));
+    if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  broadcast(msg, except) {
+  broadcast(msg, except, room) {
     const s = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === except) continue;
+      if (room && ws.deserializeAttachment()?.rm !== room) continue;
       try { ws.send(s); } catch (e) {}
     }
   }
@@ -169,32 +248,45 @@ export class World {
     try { m = JSON.parse(raw); } catch (e) { return; }
     const me = ws.deserializeAttachment();
     if (!me) return;
+    const room = me.rm;
+    const err = (text) => { try { ws.send(JSON.stringify({ t: 'err', text })); } catch (e) {} };
+
     if (m.t === 'p') {
+      if (room === 'lobby') return;
       const x = Number(m.x), z = Number(m.z), r = Number(m.r) || 0;
       if (!isFinite(x) || !isFinite(z) || Math.abs(x) > 60 || Math.abs(z) > 60) return;
       me.x = x; me.z = z; me.r = r; me.w = m.w ? 1 : 0;
       ws.serializeAttachment(me);
-      this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws);
+      this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws, room);
     } else if (m.t === 'c') {
+      if (room === 'lobby') return;
       const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 140);
       const now = Date.now();
       if (!text || now - (me.lastChat || 0) < 700) return;
       me.lastChat = now;
       ws.serializeAttachment(me);
-      const msg = { t: 'c', id: me.id, name: me.name, text, ts: now };
-      this.broadcast(msg);
-      const hist = (await this.ctx.storage.get('chat')) || [];
+      this.broadcast({ t: 'c', id: me.id, name: me.name, text, ts: now }, null, room);
+      const hist = (await this.ctx.storage.get('chat:' + room)) || [];
       hist.push({ id: me.id, name: me.name, text, ts: now });
-      await this.ctx.storage.put('chat', hist.slice(-30));
+      await this.ctx.storage.put('chat:' + room, hist.slice(-30));
+    } else if (m.t === 'e') {
+      if (!['ask', 'yes', 'no'].includes(m.k) || !['hug', 'kiss'].includes(m.a)) return;
+      const to = String(m.to || '');
+      for (const s of this.socketsOf(to)) {
+        if (s.deserializeAttachment()?.rm !== room) continue;
+        try { s.send(JSON.stringify({ t: 'e', k: m.k, a: m.a, from: me.id, name: me.name })); } catch (e) {}
+      }
+    } else if (m.t === 'who') {
+      ws.send(JSON.stringify({ t: 'who', list: [] }));
     }
   }
 
   webSocketClose(ws) {
     const me = ws.deserializeAttachment();
     try { ws.close(); } catch (e) {}
-    if (!me) return;
-    const stillHere = this.ctx.getWebSockets().some((s) => s !== ws && s.deserializeAttachment()?.id === me.id);
-    if (!stillHere) this.broadcast({ t: 'leave', id: me.id });
+    if (!me || me.rm === 'lobby') return;
+    const stillHere = this.ctx.getWebSockets().some((s) => s !== ws && s.deserializeAttachment()?.id === me.id && s.deserializeAttachment()?.rm === me.rm);
+    if (!stillHere) this.broadcast({ t: 'leave', id: me.id }, ws, me.rm);
   }
 
   webSocketError(ws) {
