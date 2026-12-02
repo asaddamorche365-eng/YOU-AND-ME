@@ -9,6 +9,9 @@ const PUBLIC_ENABLED = false; // set true later to bring the public world back
 const ROOM_RE = /^(public|lobby|home:[a-z0-9_]{3,16}|w:[a-z0-9]{8})$/;
 const MAX_WORLDS = 10; // extra named worlds per account
 const CHAT_VISIBLE_MS = 30 * 60 * 1000; // chat older than this is hidden from players (still kept on the server)
+const DM_MAX_LEN = 500;
+const DM_SHOW = 60;
+const pairKey = (a, b) => [a, b].sort().join(':');
 const pad = (n) => String(n).padStart(13, '0');
 function newWorldId() { const a = crypto.getRandomValues(new Uint8Array(8)); return [...a].map((x) => 'abcdefghjkmnpqrstuvwxyz23456789'[x % 31]).join(''); }
 function cleanWorldName(v) { return String(v || '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24); }
@@ -87,6 +90,9 @@ export class World {
       if (url.pathname === '/api/code') return this.myCode(request, false);
       if (url.pathname === '/api/code/reset' && request.method === 'POST') return this.myCode(request, true);
       if (url.pathname === '/api/join' && request.method === 'POST') return this.joinByCode(request);
+      if (url.pathname === '/api/dm' && request.method === 'GET') return this.dmHistory(request, url);
+      if (url.pathname === '/api/dm/send' && request.method === 'POST') return this.dmSend(request);
+      if (url.pathname === '/api/dm/read' && request.method === 'POST') return this.dmRead(request);
       if (url.pathname === '/api/worlds' && request.method === 'GET') return this.listWorlds(request);
       if (url.pathname === '/api/worlds/create' && request.method === 'POST') return this.createWorld(request);
       if (url.pathname === '/api/worlds/rename' && request.method === 'POST') return this.renameWorld(request);
@@ -248,6 +254,64 @@ export class World {
     return json({ ok: true, name });
   }
 
+  // ---- Friend chat (direct messages, like Messenger) ----
+  async dmFriend(id, other) {
+    other = String(other || '').toLowerCase();
+    if (!NAME_RE.test(other) || other === id) return null;
+    const mine = (await this.ctx.storage.get('friends:' + id)) || [];
+    return mine.includes(other) ? other : null;
+  }
+
+  async dmHistory(request, url) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const other = await this.dmFriend(id, url.searchParams.get('with'));
+    if (!other) return json({ error: 'You can only chat with friends' }, 403);
+    const pk = pairKey(id, other);
+    const map = await this.ctx.storage.list({ start: 'dm:' + pk + ':', end: 'dm:' + pk + ':~', limit: DM_SHOW, reverse: true });
+    const u = await this.ctx.storage.get('u:' + other);
+    return json({ with: other, name: u ? u.name : other, messages: [...map.values()].reverse() });
+  }
+
+  async dmSend(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const other = await this.dmFriend(id, body.to);
+    if (!other) return json({ error: 'You can only chat with friends' }, 403);
+    const text = String(body.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, DM_MAX_LEN);
+    if (!text) return json({ error: 'Empty message' }, 400);
+    const now = Date.now();
+    this.dmLast = this.dmLast || new Map();
+    if (now - (this.dmLast.get(id) || 0) < 400) return json({ error: 'Slow down a little' }, 429);
+    this.dmLast.set(id, now);
+    const me = await this.ctx.storage.get('u:' + id);
+    const msg = { from: id, name: me ? me.name : id, text, ts: now };
+    await this.ctx.storage.put('dm:' + pairKey(id, other) + ':' + pad(now) + ':' + id, msg);
+    await this.ctx.storage.put('dmread:' + id + ':' + other, now);
+    this.sendTo(other, { t: 'dm', from: id, name: msg.name, text, ts: now });
+    return json({ ok: true, message: msg });
+  }
+
+  async dmRead(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const other = await this.dmFriend(id, body.with);
+    if (!other) return json({ error: 'You can only chat with friends' }, 403);
+    await this.ctx.storage.put('dmread:' + id + ':' + other, Date.now());
+    return json({ ok: true });
+  }
+
+  async dmUnread(id, other) {
+    const seen = (await this.ctx.storage.get('dmread:' + id + ':' + other)) || 0;
+    const pk = pairKey(id, other);
+    const map = await this.ctx.storage.list({ start: 'dm:' + pk + ':' + pad(seen + 1), end: 'dm:' + pk + ':~', limit: 100 });
+    let n = 0;
+    for (const m of map.values()) if (m.from !== id) n++;
+    return n;
+  }
+
   async listFriends(request) {
     const id = await this.authId(request);
     if (!id) return json({ error: 'Not logged in' }, 401);
@@ -257,7 +321,7 @@ export class World {
     const friendRows = [];
     for (const fid of friends) {
       const u = await this.ctx.storage.get('u:' + fid);
-      if (u) friendRows.push({ id: fid, name: u.name, online: online.has(fid) });
+      if (u) friendRows.push({ id: fid, name: u.name, online: online.has(fid), unread: await this.dmUnread(id, fid) });
     }
     return json({ friends: friendRows, incoming: incoming.map((x) => ({ id: x.id, name: x.name, ts: x.ts })) });
   }
