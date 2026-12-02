@@ -327,7 +327,7 @@ export class World {
       ws.serializeAttachment(me);
       this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws, room);
     } else if (m.t === 'c') {
-      const text = String(m.text || '').replace(/[\\u0000-\\u001f]/g, ' ').trim().slice(0, 140);
+      const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 140);
       const now = Date.now();
       if (!text || now - (me.lastChat || 0) < 700) return;
       me.lastChat = now;
