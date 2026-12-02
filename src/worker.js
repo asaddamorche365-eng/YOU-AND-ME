@@ -20,7 +20,7 @@ const LOOK_ENUMS = {
   face: ['none', 'glasses', 'shades'],
   neck: ['none', 'scarf', 'bowtie'],
   back: ['none', 'backpack', 'angel', 'fairy'],
-  model: ['default', 'knight', 'electrique', 'guardian'],
+  model: ['default', 'knight', 'electrique', 'guardian', 'girl'],
 };
 const LOOK_COLORS = ['skin', 'hair', 'shirt', 'pants', 'shoe', 'accent'];
 function cleanLook(v) {
