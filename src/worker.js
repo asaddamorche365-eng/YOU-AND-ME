@@ -296,7 +296,7 @@ export class World {
       .map((s) => s.deserializeAttachment())
       .filter((a) => a && room !== 'lobby')
       .map(({ id, name, g, x, z, r, w }) => ({ id, name, g, x, z, r, w }));
-    const history = room === 'lobby' ? [] : (await this.ctx.storage.get('chat:' + room)) || [];
+    const history = (await this.ctx.storage.get('chat:' + room)) || [];
     server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history }));
     if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
