@@ -9,6 +9,22 @@ const PUBLIC_ENABLED = false; // set true later to bring the public world back
 const ROOM_RE = /^(public|lobby|home:[a-z0-9_]{3,16}|w:[a-z0-9]{8})$/;
 const MAX_WORLDS = 10; // extra named worlds per account
 const CHAT_VISIBLE_MS = 30 * 60 * 1000; // chat older than this is hidden from players (still kept on the server)
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const LOOK_ENUMS = {
+  hairStyle: ['auto', 'short', 'long', 'bun'],
+  hat: ['none', 'cap', 'crown', 'catears', 'halo', 'beanie', 'bow'],
+  face: ['none', 'glasses', 'shades'],
+  neck: ['none', 'scarf', 'bowtie'],
+  back: ['none', 'backpack', 'angel', 'fairy'],
+};
+const LOOK_COLORS = ['skin', 'hair', 'shirt', 'pants', 'shoe', 'accent'];
+function cleanLook(v) {
+  const out = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const k of LOOK_COLORS) if (typeof v[k] === 'string' && HEX_RE.test(v[k])) out[k] = v[k].toLowerCase();
+  for (const [k, list] of Object.entries(LOOK_ENUMS)) if (list.includes(v[k])) out[k] = v[k];
+  return out;
+}
 const DM_MAX_LEN = 500;
 const DM_SHOW = 60;
 const pairKey = (a, b) => [a, b].sort().join(':');
@@ -90,6 +106,8 @@ export class World {
       if (url.pathname === '/api/code') return this.myCode(request, false);
       if (url.pathname === '/api/code/reset' && request.method === 'POST') return this.myCode(request, true);
       if (url.pathname === '/api/join' && request.method === 'POST') return this.joinByCode(request);
+      if (url.pathname === '/api/avatar' && request.method === 'GET') return this.getAvatar(request);
+      if (url.pathname === '/api/avatar' && request.method === 'POST') return this.setAvatar(request);
       if (url.pathname === '/api/dm' && request.method === 'GET') return this.dmHistory(request, url);
       if (url.pathname === '/api/dm/send' && request.method === 'POST') return this.dmSend(request);
       if (url.pathname === '/api/dm/read' && request.method === 'POST') return this.dmRead(request);
@@ -252,6 +270,22 @@ export class World {
     w.name = name;
     await this.ctx.storage.put('w:' + wid, w);
     return json({ ok: true, name });
+  }
+
+  // ---- Avatar look (outfit, hair, accessories) ----
+  async getAvatar(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    return json({ look: (await this.ctx.storage.get('avatar:' + id)) || {} });
+  }
+
+  async setAvatar(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const look = cleanLook(body.look);
+    await this.ctx.storage.put('avatar:' + id, look);
+    return json({ look });
   }
 
   // ---- Friend chat (direct messages, like Messenger) ----
@@ -434,16 +468,17 @@ export class World {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    const me = { id, name: rec.name, g: rec.gender, rm: room, x: 0, z: 4, r: 0, w: 0, lastChat: 0, lastKnock: 0 };
+    const look = (await this.ctx.storage.get('avatar:' + id)) || {};
+    const me = { id, name: rec.name, g: rec.gender, look, rm: room, x: 0, z: 4, r: 0, w: 0, lastChat: 0, lastKnock: 0 };
     server.serializeAttachment(me);
 
     const others = inRoom
       .map((s) => s.deserializeAttachment())
       .filter((a) => a && room !== 'lobby')
-      .map(({ id, name, g, x, z, r, w }) => ({ id, name, g, x, z, r, w }));
+      .map(({ id, name, g, look, x, z, r, w }) => ({ id, name, g, look, x, z, r, w }));
     const history = room === 'lobby' ? [] : await this.recentChat(room);
     server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history }));
-    if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
+    if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, look, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
   }
 
