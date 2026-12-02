@@ -78,6 +78,8 @@ body.hero-active #rotateNotice{display:none!important}
 #homeScreen .yam-help,#homeScreen .yam-chat-hint{font-size:11px;color:#8792a3;line-height:1.5;margin:8px 0 0}
 body.hero-active #chatLog{display:none!important}
 body.hero-active #chatBar{display:none!important}
+body.hero-active #chatBar.yam-open{display:flex!important}
+body.hero-active #chatLog.yam-open{display:flex!important}
 
 #homeScreen .yam-kicker{font-size:10px;letter-spacing:1.5px;font-weight:900;color:#a66c91;text-transform:uppercase;margin-bottom:5px}
 #homeScreen #homeList{display:grid;gap:7px;max-height:190px;overflow:auto;font-size:12px;color:#778398}
@@ -119,7 +121,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  const title=$('homeHello');if(title&&!title.dataset.yam){title.dataset.yam='1';title.textContent=(title.textContent||'').replace(/^Hi /,'Welcome, ')}
  const chatToggle=$('homeChatToggle');
- if(chatToggle&&!chatToggle.dataset.bound){chatToggle.dataset.bound='1';chatToggle.onclick=()=>{const bar=$('chatBar');if(!bar)return;const open=bar.style.display!=='flex';bar.style.display=open?'flex':'none';if(open)$('chatInput')?.focus();chatToggle.textContent=open?'Close lobby chat':'Open lobby chat'}}
+ if(chatToggle&&!chatToggle.dataset.bound){chatToggle.dataset.bound='1';chatToggle.onclick=()=>{const bar=$('chatBar');if(!bar)return;const open=!bar.classList.contains('yam-open');bar.classList.toggle('yam-open',open);bar.style.display=open?'flex':'none';if(open)$('chatInput')?.focus();chatToggle.textContent=open?'Close lobby chat':'Open lobby chat'}}
  const originalShow=window.showHome;
  if(typeof originalShow==='function'&&!originalShow.__yamWrapped){const wrapped=function(auth){originalShow(auth);const bar=$('chatBar'),log=$('chatLog');if(bar)bar.style.display='none';if(log)log.style.display='flex';window.dispatchEvent(new Event('yam-home-open'))};wrapped.__yamWrapped=true;window.showHome=wrapped}
  const brand=$('heroPage');
@@ -294,10 +296,10 @@ function removeRemote(id){const p=world.players.get(id);if(!p)return;scene.remov
 function clearRemotes(){for(const id of [...world.players.keys()])removeRemote(id)}
 function renderPlayers(){const el=$w('playerList');if(!el)return;el.textContent=world.open?[heroName+' (you)',...[...world.players.values()].map(p=>p.name)].join(', '):'—'}
 const chatLog=$w('chatLog'),chatBar=$w('chatBar'),chatInput=$w('chatInput');
-function addChat(name,text,sys){const d=document.createElement('div');if(sys){d.textContent=text;d.style.opacity='.85'}else{const b=document.createElement('b');b.textContent=name+': ';d.append(b,document.createTextNode(text))}chatLog.append(d);while(chatLog.children.length>6)chatLog.firstChild.remove();setTimeout(()=>{d.style.opacity='0';setTimeout(()=>d.remove(),700)},sys?6000:15000)}
+function addChat(name,text,sys){if(world.room==='lobby')chatLog.classList.add('yam-open');const d=document.createElement('div');if(sys){d.textContent=text;d.style.opacity='.85'}else{const b=document.createElement('b');b.textContent=name+': ';d.append(b,document.createTextNode(text))}chatLog.append(d);while(chatLog.children.length>6)chatLog.firstChild.remove();setTimeout(()=>{d.style.opacity='0';setTimeout(()=>d.remove(),700)},sys?6000:15000)}
 function wsSend(o){try{if(world.ws&&world.ws.readyState===1)world.ws.send(JSON.stringify(o))}catch(e){}}
 function onWorldMsg(m){
- if(m.t==='welcome'){world.title=m.title;if(m.room==='lobby'){requestWho();return}clearRemotes();m.players.forEach(addRemote);(m.chat||[]).slice(-4).forEach(c=>addChat(c.name,c.text));say('🌐 '+m.title+' · '+(m.players.length+1)+' here');renderPlayers()}
+ if(m.t==='welcome'){world.title=m.title;if(m.room==='lobby'){(m.chat||[]).slice(-8).forEach(c=>addChat(c.name,c.text));requestWho();return}clearRemotes();m.players.forEach(addRemote);(m.chat||[]).slice(-4).forEach(c=>addChat(c.name,c.text));say('🌐 '+m.title+' · '+(m.players.length+1)+' here');renderPlayers()}
  else if(m.t==='who'){world.who=m.list;renderWho();renderInvites()}
  else if(m.t==='friendRequest'){notify(m.name+' sent you a friend request 💌');loadFriends()}
  else if(m.t==='friendAccepted'){notify(m.name+' accepted your friend request 💗');loadFriends();requestWho()}
@@ -329,7 +331,7 @@ function worldTick(t,dt){if(!world.open||world.room==='lobby')return;const now=p
   if(d>.06){animWalk(r,t,1)}else{resetRig(r);r.userData.torso.position.y=1.15+Math.sin(t*2.3+1)*.025;r.userData.head.rotation.z=Math.sin(t*.8)*.03}
   if(p.tag.bubbleUntil&&now>p.tag.bubbleUntil){p.tag.bubbleUntil=0;drawTag(p.tag)}}}
 // chat controls
-function openChat(){chatBar.style.display='flex';chatInput.focus()}function closeChat(){chatBar.style.display='none';chatInput.blur()}
+function openChat(){chatBar.style.display='flex';if(world.room==='lobby')chatBar.classList.add('yam-open');chatInput.focus()}function closeChat(){chatBar.style.display='none';chatBar.classList.remove('yam-open');chatInput.blur()}
 function sendChat(){const text=chatInput.value.trim();if(text&&world.open)wsSend({t:'c',text});chatInput.value='';if(world.room!=='lobby')closeChat()}
 $w('chatBtn').onclick=()=>chatBar.style.display==='flex'?closeChat():openChat();$w('chatSend').onclick=sendChat;$w('chatClose').onclick=closeChat;
 chatInput.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')sendChat();if(e.key==='Escape')closeChat()});chatInput.addEventListener('keyup',e=>e.stopPropagation());
