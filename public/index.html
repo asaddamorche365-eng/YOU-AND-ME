@@ -363,7 +363,7 @@ function homeVisible(){return $w('homeScreen').style.display==='flex'}
 function notify(t){if(homeVisible())$w('homeMsg').textContent=t;else say(t)}
 function requestWho(){wsSend({t:'who'})}
 function ownRoom(){return 'home:'+window.pcwAuth.name.toLowerCase()}
-function showHomeScreen(){loadCode(false);$w('homeScreen').style.display='flex';$w('homeHello').textContent='Hi '+window.pcwAuth.name+' 💗';$w('homeMsg').textContent='';renderWho()}
+function showHomeScreen(){loadCode(false);$w('homeScreen').style.display='flex';$w('homeHello').textContent='Hi '+window.pcwAuth.name+' 💗';$w('homeMsg').textContent='';bindHomeFriendUi();loadFriends();renderWho()}
 window.showHome=(auth)=>{window.pcwAuth=auth;world.token=auth.token;selectedHero=auth.gender;heroName=auth.name;document.getElementById('heroPage').classList.add('hidden');document.body.classList.add('hero-active');showHomeScreen();openSocket('lobby')};
 function enterRoom(room){world.nextRoom=room;$w('homeScreen').style.display='none';closeChat();window.launchPinkGarden(true)}
 function goHome(){openSocket('lobby');if(world.self&&world.self.sprite.parent)world.self.sprite.parent.remove(world.self.sprite);$w('chatBtn').style.display='none';chatLog.innerHTML='';onlineModal.style.display='none';document.body.classList.add('hero-active');showHomeScreen()}
@@ -395,9 +395,12 @@ async function loadFriends(){
   d.incoming.forEach(f=>{const row=document.createElement('div');row.className='yam-friend-row';const name=document.createElement('span');name.textContent=f.name+' wants to be friends';const actions=document.createElement('span');actions.className='yam-friend-actions';for(const accept of [true,false]){const b=document.createElement('button');b.textContent=accept?'Accept':'Decline';if(!accept)b.className='secondary';b.onclick=async()=>{try{const rr=await fetch('/api/friends/respond',{method:'POST',headers:authH(),body:JSON.stringify({from:f.id,accept})});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error);$w('friendMsg').textContent=accept?'Friend added 💗':'Request declined';loadFriends();requestWho()}catch(e){$w('friendMsg').textContent=e.message}};actions.append(b)}row.append(name,actions);req.append(row)});
  }catch(e){el.textContent=e.message}
 }
-$w('friendAddBtn').onclick=async()=>{const username=$w('friendUsername').value.trim();if(!username){$w('friendMsg').textContent='Enter a username';return}try{const r=await fetch('/api/friends/add',{method:'POST',headers:authH(),body:JSON.stringify({username})});const d=await r.json();if(!r.ok)throw new Error(d.error);$w('friendMsg').textContent='Friend request sent 💌';$w('friendUsername').value='';loadFriends()}catch(e){$w('friendMsg').textContent=e.message}};
-$w('friendUsername').addEventListener('keydown',e=>{if(e.key==='Enter')$w('friendAddBtn').click()});
-window.addEventListener('yam-home-open',()=>{loadFriends();setTimeout(()=>{$w('homeChatToggle').textContent='Open lobby chat'},100)});
+function bindHomeFriendUi(){
+ const add=$w('friendAddBtn'),field=$w('friendUsername');if(!add||add.dataset.bound)return;add.dataset.bound='1';
+ add.onclick=async()=>{const username=field.value.trim();if(!username){$w('friendMsg').textContent='Enter a username';return}try{const r=await fetch('/api/friends/add',{method:'POST',headers:authH(),body:JSON.stringify({username})});const d=await r.json();if(!r.ok)throw new Error(d.error);$w('friendMsg').textContent='Friend request sent 💌';field.value='';loadFriends()}catch(e){$w('friendMsg').textContent=e.message}};
+ field.addEventListener('keydown',e=>{if(e.key==='Enter')add.click()});
+}
+window.addEventListener('yam-home-open',()=>{bindHomeFriendUi();loadFriends();setTimeout(()=>{$w('homeChatToggle').textContent='Open lobby chat'},100)});
 
 async function loadCode(reset){try{const r=await fetch(reset?'/api/code/reset':'/api/code',{method:reset?'POST':'GET',headers:authH()});const d=await r.json();if(!r.ok)throw new Error(d.error);window.myInviteCode=d.code;$w('myCode').textContent=d.code;const oc=$w('onlineCode');if(oc)oc.textContent=d.code}catch(e){$w('myCode').textContent='—'}}
 $w('codeReset').onclick=()=>{if(confirm('Make a new code? The old code will stop working.'))loadCode(true)};
