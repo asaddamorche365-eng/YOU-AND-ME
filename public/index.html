@@ -66,6 +66,19 @@ body.hero-active #rotateNotice{display:none!important}
 #homeScreen .yam-home-layout{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(260px,.95fr);gap:14px;margin-top:14px}
 #homeScreen .yam-panel{background:#fff;border:1px solid #e8e1ea;border-radius:18px;padding:14px;min-width:0;box-shadow:0 8px 24px #3440520c}
 #homeScreen .yam-panel h3{margin:0 0 10px;font-size:14px;color:#34445b}
+#homeScreen .yam-add-row{display:flex;gap:6px;margin:0 0 8px}
+#homeScreen .yam-add-row input{min-width:0;flex:1;border:1px solid #e7d8e5;border-radius:10px;padding:9px 10px;font:inherit;font-size:12px;color:#26374b;background:#fff}
+#homeScreen .yam-add-row button,#homeScreen #homeChatToggle{border:0;border-radius:10px;padding:8px 12px;background:#26374b;color:#fff;font-weight:800}
+#homeScreen #friendMsg{font-size:11px;min-height:16px;color:#a34b78;margin-bottom:5px}
+#homeScreen #friendRequests{display:grid;gap:6px;margin-bottom:7px}
+#homeScreen .yam-friend-row{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#fbf9fc;border:1px solid #eee8ef;border-radius:11px;padding:8px;font-size:12px;color:#34445b}
+#homeScreen .yam-friend-actions{display:flex;gap:5px;flex-shrink:0}
+#homeScreen .yam-friend-actions button{border:0;border-radius:8px;padding:6px 8px;background:#26374b;color:#fff;font-size:10px;font-weight:800}
+#homeScreen .yam-friend-actions button.secondary{background:#eee8ef;color:#5f5262}
+#homeScreen .yam-help,#homeScreen .yam-chat-hint{font-size:11px;color:#8792a3;line-height:1.5;margin:8px 0 0}
+body.hero-active #chatLog{display:none!important}
+body.hero-active #chatBar{display:none!important}
+
 #homeScreen .yam-kicker{font-size:10px;letter-spacing:1.5px;font-weight:900;color:#a66c91;text-transform:uppercase;margin-bottom:5px}
 #homeScreen #homeList{display:grid;gap:7px;max-height:190px;overflow:auto;font-size:12px;color:#778398}
 #homeScreen .whoRow{border:1px solid #eee8ef;background:#fbf9fc;padding:8px 9px}
@@ -95,29 +108,24 @@ body.hero-active #chatLog b{color:#ffcde4}
 @media(orientation:portrait){body.hero-active #chatBar,body.hero-active #chatLog{display:none!important}}
 </style>
 <script id="you-and-me-refresh-script">
-(()=>{
+document.addEventListener('DOMContentLoaded',()=>{
  const $=id=>document.getElementById(id);
  const home=$('homeScreen'),card=home?.querySelector('.homeCard');
  if(card&&!$('yamHomeLayout')){
   const layout=document.createElement('div');layout.id='yamHomeLayout';layout.className='yam-home-layout';
-  layout.innerHTML='<section class="yam-panel"><div class="yam-kicker">Your community</div><h3>Friends & people online</h3><div id="homeList">Connecting to the lobby…</div><p style="font-size:11px;color:#8792a3;margin:9px 0 0">Tap Add / Invite to send a visit request. When they accept, you can meet in their world.</p></section><section class="yam-panel"><div class="yam-kicker">Stay connected</div><h3>Lobby chat</h3><p style="font-size:12px;color:#78869a;line-height:1.55;margin:0 0 10px">Chat with people currently in the lobby. Your messages appear in the floating chat panel.</p><button id="homeChatToggle" type="button">Open / close chat</button><div style="font-size:10px;color:#9aa3b2;margin-top:10px">Online status updates while you are connected.</div></section>';
+  layout.innerHTML='<section class="yam-panel"><div class="yam-kicker">Your community</div><h3>Friends</h3><div class="yam-add-row"><input id="friendUsername" maxlength="16" placeholder="Enter friend username" autocomplete="off"><button id="friendAddBtn" type="button">Add</button></div><div id="friendMsg" role="status"></div><div id="friendRequests"></div><div id="homeList">Loading your friends…</div><p class="yam-help">Add a friend by their exact username. Invite online friends to your private world.</p></section><section class="yam-panel"><div class="yam-kicker">Stay connected</div><h3>Lobby chat</h3><p class="yam-help">Talk with friends while you are in the home lobby. Messages are shared live.</p><button id="homeChatToggle" type="button">Open lobby chat</button><div class="yam-chat-hint">Your lobby chat stays available while you browse your home screen.</div></section>';
   const codeHeading=[...card.querySelectorAll('h3')].find(h=>h.textContent.includes('Your invite code'));
   if(codeHeading)card.insertBefore(layout,codeHeading);else card.append(layout);
  }
  const title=$('homeHello');if(title&&!title.dataset.yam){title.dataset.yam='1';title.textContent=(title.textContent||'').replace(/^Hi /,'Welcome, ')}
  const chatToggle=$('homeChatToggle');
- if(chatToggle&&!chatToggle.dataset.bound){chatToggle.dataset.bound='1';chatToggle.onclick=()=>{const bar=$('chatBar');if(!bar)return;bar.style.display=bar.style.display==='none'?'flex':'none';if(bar.style.display==='flex')$('chatInput')?.focus()}}
+ if(chatToggle&&!chatToggle.dataset.bound){chatToggle.dataset.bound='1';chatToggle.onclick=()=>{const bar=$('chatBar');if(!bar)return;const open=bar.style.display!=='flex';bar.style.display=open?'flex':'none';if(open)$('chatInput')?.focus();chatToggle.textContent=open?'Close lobby chat':'Open lobby chat'}}
  const originalShow=window.showHome;
- if(typeof originalShow==='function'&&!originalShow.__yamWrapped){const wrapped=function(auth){originalShow(auth);const bar=$('chatBar'),log=$('chatLog');if(bar)bar.style.display='flex';if(log)log.style.display='flex';};wrapped.__yamWrapped=true;window.showHome=wrapped}
+ if(typeof originalShow==='function'&&!originalShow.__yamWrapped){const wrapped=function(auth){originalShow(auth);const bar=$('chatBar'),log=$('chatLog');if(bar)bar.style.display='none';if(log)log.style.display='flex';window.dispatchEvent(new Event('yam-home-open'))};wrapped.__yamWrapped=true;window.showHome=wrapped}
  const brand=$('heroPage');
- if(brand&&!$('yamBrandImage')){
-  const deco=brand.querySelector('.hero-decoration');
-  if(deco){const image=document.createElement('div');image.id='yamBrandImage';image.innerHTML='<img src="/you-and-me-hero.webp" alt="You and Me illustration" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;filter:saturate(.82);"><div class="yam-image-caption">YOU <b>&</b> ME</div>';deco.replaceChildren(deco.querySelector('.hero-orb')||document.createElement('div'),image)}
- }
- const observer=new MutationObserver(()=>{if(home?.style.display==='flex'){const bar=$('chatBar'),log=$('chatLog');if(bar&&bar.style.display==='none')bar.style.display='flex';if(log)log.style.display='flex'}});
- if(home)observer.observe(home,{attributes:true,attributeFilter:['style']});
+ if(brand&&!$('yamBrandImage')){const deco=brand.querySelector('.hero-decoration');if(deco){const image=document.createElement('div');image.id='yamBrandImage';image.innerHTML='<img src="/you-and-me-hero.webp" alt="You and Me illustration" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;filter:saturate(.82);"><div class="yam-image-caption">YOU <b>&</b> ME</div>';deco.replaceChildren(deco.querySelector('.hero-orb')||document.createElement('div'),image)}}
  document.title='You and Me — A Little World Together';
-})();
+});
 </script>
 </head>
 <body class="hero-active">
@@ -291,6 +299,9 @@ function wsSend(o){try{if(world.ws&&world.ws.readyState===1)world.ws.send(JSON.s
 function onWorldMsg(m){
  if(m.t==='welcome'){world.title=m.title;if(m.room==='lobby'){requestWho();return}clearRemotes();m.players.forEach(addRemote);(m.chat||[]).slice(-4).forEach(c=>addChat(c.name,c.text));say('🌐 '+m.title+' · '+(m.players.length+1)+' here');renderPlayers()}
  else if(m.t==='who'){world.who=m.list;renderWho();renderInvites()}
+ else if(m.t==='friendRequest'){notify(m.name+' sent you a friend request 💌');loadFriends()}
+ else if(m.t==='friendAccepted'){notify(m.name+' accepted your friend request 💗');loadFriends();requestWho()}
+ else if(m.t==='friendDeclined'){notify('Your friend request was declined');loadFriends()}
  else if(m.t==='inv'||m.t==='knock'){pushNote(m)}
  else if(m.t==='go'){notify(m.name+' let you in 🌸');enterRoom(m.room)}
  else if(m.t==='no'){notify(m.name+' said not now 🌸')}
@@ -319,7 +330,7 @@ function worldTick(t,dt){if(!world.open||world.room==='lobby')return;const now=p
   if(p.tag.bubbleUntil&&now>p.tag.bubbleUntil){p.tag.bubbleUntil=0;drawTag(p.tag)}}}
 // chat controls
 function openChat(){chatBar.style.display='flex';chatInput.focus()}function closeChat(){chatBar.style.display='none';chatInput.blur()}
-function sendChat(){const text=chatInput.value.trim();if(text&&world.open)wsSend({t:'c',text});chatInput.value='';closeChat()}
+function sendChat(){const text=chatInput.value.trim();if(text&&world.open)wsSend({t:'c',text});chatInput.value='';if(world.room!=='lobby')closeChat()}
 $w('chatBtn').onclick=()=>chatBar.style.display==='flex'?closeChat():openChat();$w('chatSend').onclick=sendChat;$w('chatClose').onclick=closeChat;
 chatInput.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')sendChat();if(e.key==='Escape')closeChat()});chatInput.addEventListener('keyup',e=>e.stopPropagation());
 $w('worldLogout').onclick=()=>{try{localStorage.removeItem('pcw_token')}catch(e){}world.stop=true;try{world.ws&&world.ws.close()}catch(e){}location.reload()};
@@ -355,7 +366,7 @@ window.showHome=(auth)=>{window.pcwAuth=auth;world.token=auth.token;selectedHero
 function enterRoom(room){world.nextRoom=room;$w('homeScreen').style.display='none';closeChat();window.launchPinkGarden(true)}
 function goHome(){openSocket('lobby');if(world.self&&world.self.sprite.parent)world.self.sprite.parent.remove(world.self.sprite);$w('chatBtn').style.display='none';chatLog.innerHTML='';onlineModal.style.display='none';document.body.classList.add('hero-active');showHomeScreen()}
 function whoRow(u,label,fn){const row=document.createElement('div');row.className='whoRow';const n=document.createElement('span');n.textContent=u.name+' · '+u.rn;const b=document.createElement('button');b.className='action';b.textContent=label;b.onclick=fn;row.append(n,b);return row}
-function renderWho(){const el=$w('homeList');if(!el)return;el.textContent='';if(!world.who.length){el.textContent='No friends online yet — invite someone to join you.';return}world.who.forEach(u=>el.append(whoRow(u,'Add / Invite',()=>{wsSend({t:'knock',to:u.id});notify('Friend invite sent to '+u.name+' 💌')})))}
+function renderWho(){loadFriends()}
 function renderInvites(){const el=$w('inviteList');if(!el)return;el.textContent='';if(!window.pcwAuth||!online)return;if(world.room!==ownRoom()){el.textContent='You are in a private world 💗';el.style.fontSize='12px';return}el.style.fontSize='13px';el.innerHTML='Invite code: <b id="onlineCode" style="letter-spacing:3px">'+(window.myInviteCode||'······')+'</b>'}
 function pushNote(m){world.notes.push(m);showNote()}
 function showNote(){const box=$w('inviteBox');if(!world.notes.length){box.style.display='none';return}const m=world.notes[0];$w('inviteText').textContent=m.t==='inv'?m.name+' invited you to their world 💌':m.name+' wants to visit your world 🌸';$w('invYes').textContent=m.t==='inv'?'Join':'Allow';box.style.display='flex'}
@@ -364,6 +375,28 @@ $w('invNo').onclick=()=>{const m=world.notes.shift();if(m)wsSend({t:'deny',to:m.
 $w('homeMy').onclick=()=>enterRoom(ownRoom());$w('worldHome').onclick=goHome;
 $w('homeSolo').onclick=()=>{$w('homeScreen').style.display='none';world.stop=true;try{world.ws&&world.ws.close()}catch(e){}window.pcwAuth=null;window.heroPlayerName=heroName;window.launchPinkGarden(false)};
 const authH=()=>({'content-type':'application/json',authorization:'Bearer '+(window.pcwAuth?window.pcwAuth.token:'')});
+async function loadFriends(){
+ const el=$w('homeList'),req=$w('friendRequests');if(!el||!window.pcwAuth)return;
+ try{
+  const r=await fetch('/api/friends',{headers:authH()});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not load friends');
+  el.textContent='';
+  if(!d.friends.length){el.textContent='No friends added yet. Search by username above.'}
+  d.friends.forEach(f=>{
+   const row=document.createElement('div');row.className='yam-friend-row';
+   const name=document.createElement('span');name.textContent=f.name+' · '+(f.online?'🟢 Online':'Offline');
+   const actions=document.createElement('span');actions.className='yam-friend-actions';
+   if(f.online){const invite=document.createElement('button');invite.textContent='Invite';invite.onclick=()=>{wsSend({t:'invite',to:f.id});$w('friendMsg').textContent='Invite sent to '+f.name};actions.append(invite)}
+   row.append(name,actions);el.append(row);
+  });
+  req.textContent='';
+  if(d.incoming.length){const head=document.createElement('div');head.textContent='Friend requests';head.style.cssText='font-size:11px;font-weight:900;color:#9a5b7e;margin:5px 0';req.append(head)}
+  d.incoming.forEach(f=>{const row=document.createElement('div');row.className='yam-friend-row';const name=document.createElement('span');name.textContent=f.name+' wants to be friends';const actions=document.createElement('span');actions.className='yam-friend-actions';for(const accept of [true,false]){const b=document.createElement('button');b.textContent=accept?'Accept':'Decline';if(!accept)b.className='secondary';b.onclick=async()=>{try{const rr=await fetch('/api/friends/respond',{method:'POST',headers:authH(),body:JSON.stringify({from:f.id,accept})});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error);$w('friendMsg').textContent=accept?'Friend added 💗':'Request declined';loadFriends();requestWho()}catch(e){$w('friendMsg').textContent=e.message}};actions.append(b)}row.append(name,actions);req.append(row)});
+ }catch(e){el.textContent=e.message}
+}
+$w('friendAddBtn').onclick=async()=>{const username=$w('friendUsername').value.trim();if(!username){$w('friendMsg').textContent='Enter a username';return}try{const r=await fetch('/api/friends/add',{method:'POST',headers:authH(),body:JSON.stringify({username})});const d=await r.json();if(!r.ok)throw new Error(d.error);$w('friendMsg').textContent='Friend request sent 💌';$w('friendUsername').value='';loadFriends()}catch(e){$w('friendMsg').textContent=e.message}};
+$w('friendUsername').addEventListener('keydown',e=>{if(e.key==='Enter')$w('friendAddBtn').click()});
+window.addEventListener('yam-home-open',()=>{loadFriends();setTimeout(()=>{$w('homeChatToggle').textContent='Open lobby chat'},100)});
+
 async function loadCode(reset){try{const r=await fetch(reset?'/api/code/reset':'/api/code',{method:reset?'POST':'GET',headers:authH()});const d=await r.json();if(!r.ok)throw new Error(d.error);window.myInviteCode=d.code;$w('myCode').textContent=d.code;const oc=$w('onlineCode');if(oc)oc.textContent=d.code}catch(e){$w('myCode').textContent='—'}}
 $w('codeReset').onclick=()=>{if(confirm('Make a new code? The old code will stop working.'))loadCode(true)};
 $w('codeCopy').onclick=()=>{const c=window.myInviteCode;if(!c)return;try{navigator.clipboard.writeText(c);$w('homeMsg').textContent='Code copied 💗'}catch(e){$w('homeMsg').textContent='Code: '+c}};
