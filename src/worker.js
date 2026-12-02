@@ -6,7 +6,12 @@ const MAX_PLAYERS = 40;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 const TOKEN_DAYS = 365;
 const PUBLIC_ENABLED = false; // set true later to bring the public world back
-const ROOM_RE = /^(public|lobby|home:[a-z0-9_]{3,16})$/;
+const ROOM_RE = /^(public|lobby|home:[a-z0-9_]{3,16}|w:[a-z0-9]{8})$/;
+const MAX_WORLDS = 10; // extra named worlds per account
+const CHAT_VISIBLE_MS = 30 * 60 * 1000; // chat older than this is hidden from players (still kept on the server)
+const pad = (n) => String(n).padStart(13, '0');
+function newWorldId() { const a = crypto.getRandomValues(new Uint8Array(8)); return [...a].map((x) => 'abcdefghjkmnpqrstuvwxyz23456789'[x % 31]).join(''); }
+function cleanWorldName(v) { return String(v || '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24); }
 const HOME_MAX = 2; // couple world
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 function newCode() { const a = crypto.getRandomValues(new Uint8Array(6)); return [...a].map((x) => CODE_CHARS[x % CODE_CHARS.length]).join(''); }
@@ -82,6 +87,9 @@ export class World {
       if (url.pathname === '/api/code') return this.myCode(request, false);
       if (url.pathname === '/api/code/reset' && request.method === 'POST') return this.myCode(request, true);
       if (url.pathname === '/api/join' && request.method === 'POST') return this.joinByCode(request);
+      if (url.pathname === '/api/worlds' && request.method === 'GET') return this.listWorlds(request);
+      if (url.pathname === '/api/worlds/create' && request.method === 'POST') return this.createWorld(request);
+      if (url.pathname === '/api/worlds/rename' && request.method === 'POST') return this.renameWorld(request);
       if (url.pathname === '/api/friends' && request.method === 'GET') return this.listFriends(request);
       if (url.pathname === '/api/friends/add' && request.method === 'POST') return this.addFriend(request);
       if (url.pathname === '/api/friends/respond' && request.method === 'POST') return this.respondFriend(request);
@@ -167,16 +175,77 @@ export class World {
     const lock = (await this.ctx.storage.get('jf:' + id)) || { n: 0, until: 0 };
     if (lock.until > Date.now()) return json({ error: 'Too many tries. Wait a few minutes.' }, 429);
     const owner = code && (await this.ctx.storage.get('code:' + code));
-    if (!owner) {
+    const wid = code && !owner && (await this.ctx.storage.get('wcode:' + code));
+    if (!owner && !wid) {
       lock.n += 1;
       if (lock.n >= 8) { lock.until = Date.now() + 600000; lock.n = 0; }
       await this.ctx.storage.put('jf:' + id, lock);
       return json({ error: 'Invalid invite code' }, 404);
     }
     if (lock.n) await this.ctx.storage.delete('jf:' + id);
+    if (wid) {
+      const w = await this.ctx.storage.get('w:' + wid);
+      if (!w) return json({ error: 'Invalid invite code' }, 404);
+      const wroom = 'w:' + wid;
+      await this.ctx.storage.put('a:' + wroom + ':' + id, Date.now() + 86400000);
+      return json({ room: wroom, name: w.name });
+    }
     const room = 'home:' + owner;
     await this.ctx.storage.put('a:' + room + ':' + id, Date.now() + 86400000);
     return json({ room });
+  }
+
+  async freeCode() {
+    for (let i = 0; i < 10; i++) {
+      const c = newCode();
+      if (!(await this.ctx.storage.get('code:' + c)) && !(await this.ctx.storage.get('wcode:' + c))) return c;
+    }
+    return null;
+  }
+
+  async listWorlds(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const ids = (await this.ctx.storage.get('worlds:' + id)) || [];
+    const worlds = [];
+    for (const wid of ids) {
+      const w = await this.ctx.storage.get('w:' + wid);
+      if (w) worlds.push({ room: 'w:' + wid, name: w.name, code: w.code, created: w.created });
+    }
+    return json({ worlds, max: MAX_WORLDS });
+  }
+
+  async createWorld(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const name = cleanWorldName(body.name);
+    if (name.length < 2) return json({ error: 'Give your world a name (2-24 characters)' }, 400);
+    const ids = (await this.ctx.storage.get('worlds:' + id)) || [];
+    if (ids.length >= MAX_WORLDS) return json({ error: 'You can have up to ' + MAX_WORLDS + ' worlds' }, 409);
+    const wid = newWorldId();
+    const code = await this.freeCode();
+    if (!code) return json({ error: 'Try again' }, 500);
+    const rec = { id: wid, name, owner: id, code, created: Date.now() };
+    await this.ctx.storage.put('w:' + wid, rec);
+    await this.ctx.storage.put('wcode:' + code, wid);
+    ids.push(wid);
+    await this.ctx.storage.put('worlds:' + id, ids);
+    return json({ room: 'w:' + wid, name, code, created: rec.created });
+  }
+
+  async renameWorld(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const wid = String(body.room || '').replace(/^w:/, '');
+    const w = /^[a-z0-9]{8}$/.test(wid) && (await this.ctx.storage.get('w:' + wid));
+    if (!w || w.owner !== id) return json({ error: 'World not found' }, 404);
+    const name = cleanWorldName(body.name);
+    if (name.length < 2) return json({ error: 'Give your world a name (2-24 characters)' }, 400);
+    w.name = name;
+    await this.ctx.storage.put('w:' + wid, w);
+    return json({ ok: true, name });
   }
 
   async listFriends(request) {
@@ -239,6 +308,10 @@ export class World {
   async roomTitle(room) {
     if (room === 'public') return 'Public World';
     if (room === 'lobby') return 'Home screen';
+    if (room.startsWith('w:')) {
+      const w = await this.ctx.storage.get(room);
+      return w ? w.name : 'Private World';
+    }
     const id = room.slice(5);
     const r = await this.ctx.storage.get('u:' + id);
     return (r ? r.name : id) + "'s World";
@@ -275,6 +348,14 @@ export class World {
       return new Response(null, { status: 101, webSocket: c });
     };
     if (room === 'public' && !PUBLIC_ENABLED) return reject('Public world is closed');
+    if (room.startsWith('w:')) {
+      const w = await this.ctx.storage.get(room);
+      if (!w) return reject('This world no longer exists');
+      if (w.owner !== id) {
+        const ok = await this.ctx.storage.get('a:' + room + ':' + id);
+        if (!ok || ok < Date.now()) return reject('Not invited — enter the invite code again');
+      }
+    }
     if (room.startsWith('home:') && room.slice(5) !== id) {
       const ok = await this.ctx.storage.get('a:' + room + ':' + id);
       if (!ok || ok < Date.now()) return reject('Not invited — enter the invite code again');
@@ -284,7 +365,7 @@ export class World {
     for (const s of this.socketsOf(id)) { try { s.close(4000, 'Logged in elsewhere'); } catch (e) {} }
     const inRoom = this.ctx.getWebSockets().filter((s) => { const a = s.deserializeAttachment(); return a && a.rm === room && a.id !== id && s.readyState === 1; });
     const uniqueOthers = new Set(inRoom.map((s) => s.deserializeAttachment().id)).size;
-    if (room !== 'lobby' && uniqueOthers >= (room.startsWith('home:') ? HOME_MAX : MAX_PLAYERS)) return reject('This private world is full (2 players max)');
+    if (room !== 'lobby' && uniqueOthers >= (room.startsWith('home:') || room.startsWith('w:') ? HOME_MAX : MAX_PLAYERS)) return reject('This private world is full (2 players max)');
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -296,10 +377,17 @@ export class World {
       .map((s) => s.deserializeAttachment())
       .filter((a) => a && room !== 'lobby')
       .map(({ id, name, g, x, z, r, w }) => ({ id, name, g, x, z, r, w }));
-    const history = (await this.ctx.storage.get('chat:' + room)) || [];
+    const history = await this.recentChat(room);
     server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history }));
     if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // Chat is stored forever (one key per message) but only the last 30 minutes is shown to players.
+  async recentChat(room) {
+    const since = Date.now() - CHAT_VISIBLE_MS;
+    const map = await this.ctx.storage.list({ start: 'm:' + room + ':' + pad(since), end: 'm:' + room + ':~', limit: 40, reverse: true });
+    return [...map.values()].reverse();
   }
 
   broadcast(msg, except, room) {
@@ -333,9 +421,7 @@ export class World {
       me.lastChat = now;
       ws.serializeAttachment(me);
       this.broadcast({ t: 'c', id: me.id, name: me.name, text, ts: now }, null, room);
-      const hist = (await this.ctx.storage.get('chat:' + room)) || [];
-      hist.push({ id: me.id, name: me.name, text, ts: now });
-      await this.ctx.storage.put('chat:' + room, hist.slice(-30));
+      await this.ctx.storage.put('m:' + room + ':' + pad(now) + ':' + me.id, { id: me.id, name: me.name, text, ts: now });
     } else if (m.t === 'e') {
       if (!['ask', 'yes', 'no'].includes(m.k) || !['hug', 'kiss'].includes(m.a)) return;
       const to = String(m.to || '');
@@ -354,7 +440,12 @@ export class World {
       if (!friends.includes(to)) return err('Add this player as a friend first');
       const targets = this.socketsOf(to).filter((s) => s.deserializeAttachment()?.rm === 'lobby');
       if (!targets.length) return err('Your friend is not in the home lobby');
-      const roomName = 'home:' + me.id;
+      let roomName = 'home:' + me.id;
+      const wanted = String(m.room || '');
+      if (/^w:[a-z0-9]{8}$/.test(wanted)) {
+        const w = await this.ctx.storage.get(wanted);
+        if (w && w.owner === me.id) roomName = wanted;
+      }
       await this.ctx.storage.put('a:' + roomName + ':' + to, Date.now() + 3600000);
       for (const target of targets) { try { target.send(JSON.stringify({ t: 'inv', from: me.id, name: me.name, room: roomName })); } catch (e) {} }
     }
