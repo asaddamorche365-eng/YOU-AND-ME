@@ -6,7 +6,11 @@ const MAX_PLAYERS = 40;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 const TOKEN_DAYS = 365;
 const PUBLIC_ENABLED = false; // set true later to bring the public world back
-const ROOM_RE = /^(public|lobby|city|home:[a-z0-9_]{3,16}|w:[a-z0-9]{8})$/;
+const ROOM_RE = /^(public|lobby|city|home:[a-z0-9_]{3,16}|w:[a-z0-9]{8}|bk:home:[a-z0-9_]{3,16}|bk:w:[a-z0-9]{8})$/;
+// Backrooms (bk:*) = the couple's private world room + Backrooms level; the black room is a zone inside it (world units).
+const BLACK = { x0: 126, x1: 164, z0: -19, z1: 19 };
+const GAME_MS = 180000, GAME_GRACE_MS = 8000, TAG_COOLDOWN_MS = 2500, TAG_DIST = 1.4;
+const inBlack = (x, z) => x >= BLACK.x0 && x <= BLACK.x1 && z >= BLACK.z0 && z <= BLACK.z1;
 const MAX_WORLDS = 10; // extra named worlds per account
 const CHAT_VISIBLE_MS = 30 * 60 * 1000; // chat older than this is hidden from players (still kept on the server)
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -408,6 +412,7 @@ export class World {
     if (room === 'public') return 'Public World';
     if (room === 'lobby') return 'Home screen';
     if (room === 'city') return 'City World';
+    if (room.startsWith('bk:')) return 'Backrooms · ' + (await this.roomTitle(room.slice(3)));
     if (room.startsWith('w:')) {
       const w = await this.ctx.storage.get(room);
       return w ? w.name : 'Private World';
@@ -447,17 +452,18 @@ export class World {
       try { s.send(JSON.stringify({ t: 'err', text })); s.close(4001, 'rejected'); } catch (e) {}
       return new Response(null, { status: 101, webSocket: c });
     };
+    const base = room.startsWith('bk:') ? room.slice(3) : room; // permissions follow the underlying couple world
     if (room === 'public' && !PUBLIC_ENABLED) return reject('Public world is closed');
-    if (room.startsWith('w:')) {
-      const w = await this.ctx.storage.get(room);
+    if (base.startsWith('w:')) {
+      const w = await this.ctx.storage.get(base);
       if (!w) return reject('This world no longer exists');
       if (w.owner !== id) {
-        const ok = await this.ctx.storage.get('a:' + room + ':' + id);
+        const ok = await this.ctx.storage.get('a:' + base + ':' + id);
         if (!ok || ok < Date.now()) return reject('Not invited — enter the invite code again');
       }
     }
-    if (room.startsWith('home:') && room.slice(5) !== id) {
-      const ok = await this.ctx.storage.get('a:' + room + ':' + id);
+    if (base.startsWith('home:') && base.slice(5) !== id) {
+      const ok = await this.ctx.storage.get('a:' + base + ':' + id);
       if (!ok || ok < Date.now()) return reject('Not invited — enter the invite code again');
     }
 
@@ -465,7 +471,7 @@ export class World {
     for (const s of this.socketsOf(id)) { try { s.close(4000, 'Logged in elsewhere'); } catch (e) {} }
     const inRoom = this.ctx.getWebSockets().filter((s) => { const a = s.deserializeAttachment(); return a && a.rm === room && a.id !== id && s.readyState === 1; });
     const uniqueOthers = new Set(inRoom.map((s) => s.deserializeAttachment().id)).size;
-    if (room !== 'lobby' && uniqueOthers >= (room.startsWith('home:') || room.startsWith('w:') ? HOME_MAX : MAX_PLAYERS)) return reject('This private world is full (2 players max)');
+    if (room !== 'lobby' && uniqueOthers >= (base.startsWith('home:') || base.startsWith('w:') ? HOME_MAX : MAX_PLAYERS)) return reject('This private world is full (2 players max)');
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -480,7 +486,7 @@ export class World {
       .map(({ id, name, g, look, x, z, r, w }) => ({ id, name, g, look, x, z, r, w }));
     const history = room === 'lobby' ? [] : await this.recentChat(room);
     const cars = room === 'city' ? Object.entries(this.cars || {}).map(([i, c]) => ({ i: +i, x: c.x, z: c.z, r: c.r, d: c.d, id: c.id, p: c.p || 0 })) : undefined;
-    server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history, cars }));
+    server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history, cars, game: room.startsWith('bk:') ? this.gameView(room) : undefined }));
     if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, look, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -501,6 +507,76 @@ export class World {
     }
   }
 
+  // ---- Backrooms black-room tag game (hide & seek): the one who gets touched becomes the monster ----
+  roomPlayers(room) {
+    const seen = new Map();
+    for (const s of this.ctx.getWebSockets()) {
+      const a = s.deserializeAttachment();
+      if (a && a.rm === room && s.readyState === 1) seen.set(a.id, a);
+    }
+    return [...seen.values()];
+  }
+
+  gameView(room) {
+    const g = this.games && this.games[room];
+    if (!g || !g.on) return { on: 0 };
+    return { on: 1, mon: g.mon, endAt: g.endAt, startAt: g.startAt, tagAt: g.tagAt, now: Date.now() };
+  }
+
+  gameMsg(room, me, ws, m) {
+    this.games = this.games || {};
+    const now = Date.now();
+    const err = (text) => { try { ws.send(JSON.stringify({ t: 'err', text })); } catch (e) {} };
+    if (m.k === 'start') {
+      const g = this.games[room];
+      if (g && g.on) return;
+      const ps = this.roomPlayers(room);
+      if (ps.length !== 2) return err('Two players needed for the game');
+      if (!ps.every((p) => inBlack(p.x, p.z))) return err('Both of you must be inside the black room');
+      const mon = ps[Math.random() < 0.5 ? 0 : 1].id;
+      this.games[room] = { on: 1, mon, since: now + GAME_GRACE_MS, startAt: now, tagAt: now + GAME_GRACE_MS, endAt: now + GAME_MS, t: {} };
+      this.broadcast({ t: 'g', k: 'start', mon, startAt: now, tagAt: now + GAME_GRACE_MS, endAt: now + GAME_MS, now }, null, room);
+    } else if (m.k === 'stop') {
+      this.gameEnd(room, 'stopped');
+    } else if (m.k === 'tick') {
+      const g = this.games[room];
+      if (g && g.on && now >= g.endAt - 400) this.gameEnd(room, 'time');
+    }
+  }
+
+  gameCheck(room, me, ws) {
+    const g = this.games && this.games[room];
+    if (!g || !g.on) return;
+    const now = Date.now();
+    if (now >= g.endAt) return this.gameEnd(room, 'time');
+    if (now < g.tagAt || !inBlack(me.x, me.z)) return;
+    const other = this.roomPlayers(room).find((p) => p.id !== me.id);
+    if (!other || !inBlack(other.x, other.z)) return;
+    if (Math.hypot(me.x - other.x, me.z - other.z) > TAG_DIST) return;
+    // touch! the monster hands the curse over to the one it touched
+    const from = g.mon;
+    g.t[from] = (g.t[from] || 0) + Math.max(0, now - g.since);
+    g.mon = from === me.id ? other.id : me.id;
+    g.since = now;
+    g.tagAt = now + TAG_COOLDOWN_MS;
+    this.broadcast({ t: 'g', k: 'tag', mon: g.mon, from, tagAt: g.tagAt, now }, null, room);
+  }
+
+  gameEnd(room, why) {
+    const g = this.games && this.games[room];
+    if (!g || !g.on) return;
+    const now = Date.now();
+    g.on = 0;
+    g.t[g.mon] = (g.t[g.mon] || 0) + Math.max(0, Math.min(now, g.endAt) - g.since);
+    const ids = this.roomPlayers(room).map((p) => p.id);
+    const times = {};
+    for (const [id, v] of Object.entries(g.t)) times[id] = Math.round(v / 1000);
+    let loser = null;
+    const e = Object.entries(g.t).sort((a, b) => b[1] - a[1]);
+    if (e.length && (e.length === 1 || e[0][1] - e[1][1] > 1500)) loser = e[0][0];
+    this.broadcast({ t: 'g', k: 'end', why, times, loser, ids }, null, room);
+  }
+
   async webSocketMessage(ws, raw) {
     let m;
     try { m = JSON.parse(raw); } catch (e) { return; }
@@ -512,10 +588,15 @@ export class World {
     if (m.t === 'p') {
       if (room === 'lobby') return;
       const x = Number(m.x), z = Number(m.z), r = Number(m.r) || 0;
-      if (!isFinite(x) || !isFinite(z) || Math.abs(x) > 60 || Math.abs(z) > 60) return;
+      const lim = room.startsWith('bk:') ? 200 : 60;
+      if (!isFinite(x) || !isFinite(z) || Math.abs(x) > lim || Math.abs(z) > lim) return;
       me.x = x; me.z = z; me.r = r; me.w = m.w ? 1 : 0;
       ws.serializeAttachment(me);
       this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws, room);
+      if (room.startsWith('bk:')) this.gameCheck(room, me, ws);
+    } else if (m.t === 'g') {
+      if (!room.startsWith('bk:')) return;
+      this.gameMsg(room, me, ws, m);
     } else if (m.t === 'horn') {
       if (room !== 'city') return;
       const hi = m.i | 0, nowMs = Date.now();
@@ -612,6 +693,7 @@ export class World {
         this.broadcast({ t: 'car', i: me.car, x: +c.x.toFixed(2), z: +c.z.toFixed(2), r: +c.r.toFixed(2), d: 0, id: 0, reset }, ws, me.rm);
       }
       this.broadcast({ t: 'leave', id: me.id }, ws, me.rm);
+      if (me.rm.startsWith('bk:')) this.gameEnd(me.rm, 'left');
     }
   }
 
