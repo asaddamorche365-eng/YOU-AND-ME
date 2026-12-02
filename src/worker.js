@@ -490,6 +490,10 @@ export class World {
     } else if (m.t === 'e') {
       if (!['ask', 'yes', 'no'].includes(m.k) || !['hug', 'kiss'].includes(m.a)) return;
       const to = String(m.to || '');
+      if (m.a === 'kiss') {
+        const target = this.socketsOf(to).map((s) => s.deserializeAttachment()).find((x) => x && x.rm === room);
+        if (target && target.g === 'boy' && me.g === 'boy') return err('Kiss is not available between two boys');
+      }
       for (const s of this.socketsOf(to)) {
         if (s.deserializeAttachment()?.rm !== room) continue;
         try { s.send(JSON.stringify({ t: 'e', k: m.k, a: m.a, from: me.id, name: me.name })); } catch (e) {}
