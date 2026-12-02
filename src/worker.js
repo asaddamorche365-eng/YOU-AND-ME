@@ -16,7 +16,7 @@ const LOOK_ENUMS = {
   face: ['none', 'glasses', 'shades'],
   neck: ['none', 'scarf', 'bowtie'],
   back: ['none', 'backpack', 'angel', 'fairy'],
-  model: ['default', 'knight', 'electrique'],
+  model: ['default', 'knight', 'electrique', 'guardian'],
 };
 const LOOK_COLORS = ['skin', 'hair', 'shirt', 'pants', 'shoe', 'accent'];
 function cleanLook(v) {
@@ -479,7 +479,8 @@ export class World {
       .filter((a) => a && room !== 'lobby')
       .map(({ id, name, g, look, x, z, r, w }) => ({ id, name, g, look, x, z, r, w }));
     const history = room === 'lobby' ? [] : await this.recentChat(room);
-    server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history }));
+    const cars = room === 'city' ? Object.entries(this.cars || {}).map(([i, c]) => ({ i: +i, x: c.x, z: c.z, r: c.r, d: c.d, id: c.id })) : undefined;
+    server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history, cars }));
     if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, look, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -515,6 +516,19 @@ export class World {
       me.x = x; me.z = z; me.r = r; me.w = m.w ? 1 : 0;
       ws.serializeAttachment(me);
       this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws, room);
+    } else if (m.t === 'car') {
+      // Shared drivable cars in the City room: whoever drives a car streams its position; parked cars stay where they were left.
+      if (room !== 'city') return;
+      const i = m.i | 0;
+      const x = Number(m.x), z = Number(m.z), r = Number(m.r) || 0, d = m.d ? 1 : 0;
+      if (i < 0 || i > 7 || !isFinite(x) || !isFinite(z) || Math.abs(x) > 60 || Math.abs(z) > 60) return;
+      this.cars = this.cars || {};
+      const cur = this.cars[i];
+      if (cur && cur.d && cur.id !== me.id) { if (d) err('That car is already taken'); return; }
+      this.cars[i] = { x, z, r, d, id: d ? me.id : 0 };
+      me.car = d ? i : -1;
+      ws.serializeAttachment(me);
+      this.broadcast({ t: 'car', i, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), d, id: d ? me.id : 0 }, ws, room);
     } else if (m.t === 'c') {
       if (room === 'lobby') return; // chat is private: only inside a couple world
       const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 140);
@@ -562,7 +576,11 @@ export class World {
     try { ws.close(); } catch (e) {}
     if (!me || me.rm === 'lobby') return;
     const stillHere = this.ctx.getWebSockets().some((s) => s !== ws && s.deserializeAttachment()?.id === me.id && s.deserializeAttachment()?.rm === me.rm);
-    if (!stillHere) this.broadcast({ t: 'leave', id: me.id }, ws, me.rm);
+    if (!stillHere) {
+      const c = this.cars && me.car >= 0 ? this.cars[me.car] : null;
+      if (c && c.d && c.id === me.id) { c.d = 0; c.id = 0; this.broadcast({ t: 'car', i: me.car, x: c.x, z: c.z, r: c.r, d: 0, id: 0 }, ws, me.rm); }
+      this.broadcast({ t: 'leave', id: me.id }, ws, me.rm);
+    }
   }
 
   webSocketError(ws) {
