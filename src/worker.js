@@ -525,6 +525,8 @@ export class World {
       this.cars = this.cars || {};
       const cur = this.cars[i];
       if (cur && cur.d && cur.id !== me.id) { if (d) err('That car is already taken'); return; }
+      this.carHome = this.carHome || {};
+      if (!this.carHome[i]) this.carHome[i] = { x, z, r };
       this.cars[i] = { x, z, r, d, id: d ? me.id : 0 };
       me.car = d ? i : -1;
       ws.serializeAttachment(me);
@@ -578,7 +580,13 @@ export class World {
     const stillHere = this.ctx.getWebSockets().some((s) => s !== ws && s.deserializeAttachment()?.id === me.id && s.deserializeAttachment()?.rm === me.rm);
     if (!stillHere) {
       const c = this.cars && me.car >= 0 ? this.cars[me.car] : null;
-      if (c && c.d && c.id === me.id) { c.d = 0; c.id = 0; this.broadcast({ t: 'car', i: me.car, x: c.x, z: c.z, r: c.r, d: 0, id: 0 }, ws, me.rm); }
+      if (c && c.d && c.id === me.id) {
+        c.d = 0; c.id = 0;
+        const home = this.carHome && this.carHome[me.car];
+        let reset = 0;
+        if (home && Math.hypot(home.x - c.x, home.z - c.z) > 30) { c.x = home.x; c.z = home.z; c.r = home.r; reset = 1; }
+        this.broadcast({ t: 'car', i: me.car, x: +c.x.toFixed(2), z: +c.z.toFixed(2), r: +c.r.toFixed(2), d: 0, id: 0, reset }, ws, me.rm);
+      }
       this.broadcast({ t: 'leave', id: me.id }, ws, me.rm);
     }
   }
