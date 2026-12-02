@@ -479,7 +479,7 @@ export class World {
       .filter((a) => a && room !== 'lobby')
       .map(({ id, name, g, look, x, z, r, w }) => ({ id, name, g, look, x, z, r, w }));
     const history = room === 'lobby' ? [] : await this.recentChat(room);
-    const cars = room === 'city' ? Object.entries(this.cars || {}).map(([i, c]) => ({ i: +i, x: c.x, z: c.z, r: c.r, d: c.d, id: c.id })) : undefined;
+    const cars = room === 'city' ? Object.entries(this.cars || {}).map(([i, c]) => ({ i: +i, x: c.x, z: c.z, r: c.r, d: c.d, id: c.id, p: c.p || 0 })) : undefined;
     server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history, cars }));
     if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, look, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
@@ -516,6 +516,25 @@ export class World {
       me.x = x; me.z = z; me.r = r; me.w = m.w ? 1 : 0;
       ws.serializeAttachment(me);
       this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws, room);
+    } else if (m.t === 'horn') {
+      if (room !== 'city') return;
+      const hi = m.i | 0, nowMs = Date.now();
+      this.hornAt = this.hornAt || {};
+      if (hi < 0 || hi > 7 || nowMs - (this.hornAt[me.id] || 0) < 400) return;
+      this.hornAt[me.id] = nowMs;
+      this.broadcast({ t: 'horn', i: hi, id: me.id }, ws, room);
+    } else if (m.t === 'seat') {
+      if (room !== 'city') return;
+      const si = m.i | 0, car = this.cars && this.cars[si];
+      if (si < 0 || si > 7) return;
+      if (m.on) {
+        if (!car || !car.d || car.id === me.id || (car.p && car.p !== me.id)) { ws.send(JSON.stringify({ t: 'seat', i: si, p: car ? car.p || 0 : 0 })); return; }
+        car.p = me.id; me.seat = si; ws.serializeAttachment(me);
+        this.broadcast({ t: 'seat', i: si, p: me.id }, ws, room);
+      } else if (car && car.p === me.id) {
+        car.p = 0; me.seat = -1; ws.serializeAttachment(me);
+        this.broadcast({ t: 'seat', i: si, p: 0 }, ws, room);
+      }
     } else if (m.t === 'car') {
       // Shared drivable cars in the City room: whoever drives a car streams its position; parked cars stay where they were left.
       if (room !== 'city') return;
@@ -527,7 +546,9 @@ export class World {
       if (cur && cur.d && cur.id !== me.id) { if (d) err('That car is already taken'); return; }
       this.carHome = this.carHome || {};
       if (!this.carHome[i]) this.carHome[i] = { x, z, r };
-      this.cars[i] = { x, z, r, d, id: d ? me.id : 0 };
+      const hadPass = cur && cur.p ? cur.p : 0;
+      this.cars[i] = { x, z, r, d, id: d ? me.id : 0, p: d ? hadPass : 0 };
+      if (!d && hadPass) this.broadcast({ t: 'seat', i, p: 0 }, ws, room);
       me.car = d ? i : -1;
       ws.serializeAttachment(me);
       this.broadcast({ t: 'car', i, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), d, id: d ? me.id : 0 }, ws, room);
@@ -579,9 +600,12 @@ export class World {
     if (!me || me.rm === 'lobby') return;
     const stillHere = this.ctx.getWebSockets().some((s) => s !== ws && s.deserializeAttachment()?.id === me.id && s.deserializeAttachment()?.rm === me.rm);
     if (!stillHere) {
+      const pc = this.cars && me.seat >= 0 ? this.cars[me.seat] : null;
+      if (pc && pc.p === me.id) { pc.p = 0; this.broadcast({ t: 'seat', i: me.seat, p: 0 }, ws, me.rm); }
       const c = this.cars && me.car >= 0 ? this.cars[me.car] : null;
       if (c && c.d && c.id === me.id) {
         c.d = 0; c.id = 0;
+        if (c.p) { c.p = 0; this.broadcast({ t: 'seat', i: me.car, p: 0 }, ws, me.rm); }
         const home = this.carHome && this.carHome[me.car];
         let reset = 0;
         if (home && Math.hypot(home.x - c.x, home.z - c.z) > 30) { c.x = home.x; c.z = home.z; c.r = home.r; reset = 1; }
