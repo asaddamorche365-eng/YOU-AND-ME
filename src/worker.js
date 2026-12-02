@@ -82,6 +82,9 @@ export class World {
       if (url.pathname === '/api/code') return this.myCode(request, false);
       if (url.pathname === '/api/code/reset' && request.method === 'POST') return this.myCode(request, true);
       if (url.pathname === '/api/join' && request.method === 'POST') return this.joinByCode(request);
+      if (url.pathname === '/api/friends' && request.method === 'GET') return this.listFriends(request);
+      if (url.pathname === '/api/friends/add' && request.method === 'POST') return this.addFriend(request);
+      if (url.pathname === '/api/friends/respond' && request.method === 'POST') return this.respondFriend(request);
     } catch (e) {
       return json({ error: 'Server error' }, 500);
     }
@@ -176,6 +179,63 @@ export class World {
     return json({ room });
   }
 
+  async listFriends(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const friends = (await this.ctx.storage.get('friends:' + id)) || [];
+    const incoming = (await this.ctx.storage.get('friendreq:' + id)) || [];
+    const online = new Set(this.ctx.getWebSockets().filter((s) => s.readyState === 1 && s.deserializeAttachment()?.rm === 'lobby').map((s) => s.deserializeAttachment().id));
+    const friendRows = [];
+    for (const fid of friends) {
+      const u = await this.ctx.storage.get('u:' + fid);
+      if (u) friendRows.push({ id: fid, name: u.name, online: online.has(fid) });
+    }
+    return json({ friends: friendRows, incoming: incoming.map((x) => ({ id: x.id, name: x.name, ts: x.ts })) });
+  }
+
+  async addFriend(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const target = String(body.username || '').trim().toLowerCase();
+    if (!NAME_RE.test(target)) return json({ error: 'Enter a valid username' }, 400);
+    if (target === id) return json({ error: 'You cannot add yourself' }, 400);
+    const user = await this.ctx.storage.get('u:' + target);
+    if (!user) return json({ error: 'User not found. Check the exact username.' }, 404);
+    const mine = (await this.ctx.storage.get('friends:' + id)) || [];
+    if (mine.includes(target)) return json({ error: 'Already friends' }, 409);
+    const pending = (await this.ctx.storage.get('friendreq:' + target)) || [];
+    if (pending.some((x) => x.id === id)) return json({ error: 'Friend request already sent' }, 409);
+    const me = await this.ctx.storage.get('u:' + id);
+    pending.push({ id, name: me.name, ts: Date.now() });
+    await this.ctx.storage.put('friendreq:' + target, pending.slice(-100));
+    this.sendTo(target, { t: 'friendRequest', id, name: me.name });
+    return json({ ok: true, message: 'Friend request sent' });
+  }
+
+  async respondFriend(request) {
+    const id = await this.authId(request);
+    if (!id) return json({ error: 'Not logged in' }, 401);
+    const body = await request.json().catch(() => ({}));
+    const from = String(body.from || '').toLowerCase();
+    if (!NAME_RE.test(from) || from === id) return json({ error: 'Invalid request' }, 400);
+    const pending = (await this.ctx.storage.get('friendreq:' + id)) || [];
+    const req = pending.find((x) => x.id === from);
+    if (!req) return json({ error: 'Request no longer exists' }, 404);
+    await this.ctx.storage.put('friendreq:' + id, pending.filter((x) => x.id !== from));
+    if (body.accept === true) {
+      const a = (await this.ctx.storage.get('friends:' + id)) || [];
+      const b = (await this.ctx.storage.get('friends:' + from)) || [];
+      if (!a.includes(from)) a.push(from);
+      if (!b.includes(id)) b.push(id);
+      await this.ctx.storage.put('friends:' + id, a.slice(-100));
+      await this.ctx.storage.put('friends:' + from, b.slice(-100));
+      const me = await this.ctx.storage.get('u:' + id);
+      this.sendTo(from, { t: 'friendAccepted', id, name: me?.name || id });
+    } else this.sendTo(from, { t: 'friendDeclined', id });
+    return json({ ok: true });
+  }
+
   async roomTitle(room) {
     if (room === 'public') return 'Public World';
     if (room === 'lobby') return 'Home screen';
@@ -267,8 +327,7 @@ export class World {
       ws.serializeAttachment(me);
       this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws, room);
     } else if (m.t === 'c') {
-      if (room === 'lobby') return;
-      const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 140);
+      const text = String(m.text || '').replace(/[\\u0000-\\u001f]/g, ' ').trim().slice(0, 140);
       const now = Date.now();
       if (!text || now - (me.lastChat || 0) < 700) return;
       me.lastChat = now;
@@ -285,7 +344,19 @@ export class World {
         try { s.send(JSON.stringify({ t: 'e', k: m.k, a: m.a, from: me.id, name: me.name })); } catch (e) {}
       }
     } else if (m.t === 'who') {
-      ws.send(JSON.stringify({ t: 'who', list: [] }));
+      const friends = (await this.ctx.storage.get('friends:' + me.id)) || [];
+      const online = this.ctx.getWebSockets().filter((s) => s.readyState === 1 && s.deserializeAttachment()?.rm === 'lobby' && s.deserializeAttachment()?.id !== me.id);
+      const list = online.map((s) => s.deserializeAttachment()).filter((a) => friends.includes(a.id)).map((a) => ({ id: a.id, name: a.name, rn: 'online' }));
+      ws.send(JSON.stringify({ t: 'who', list }));
+    } else if (m.t === 'invite') {
+      const to = String(m.to || '').toLowerCase();
+      const friends = (await this.ctx.storage.get('friends:' + me.id)) || [];
+      if (!friends.includes(to)) return err('Add this player as a friend first');
+      const targets = this.socketsOf(to).filter((s) => s.deserializeAttachment()?.rm === 'lobby');
+      if (!targets.length) return err('Your friend is not in the home lobby');
+      const roomName = 'home:' + me.id;
+      await this.ctx.storage.put('a:' + roomName + ':' + to, Date.now() + 3600000);
+      for (const target of targets) { try { target.send(JSON.stringify({ t: 'inv', from: me.id, name: me.name, room: roomName })); } catch (e) {} }
     }
   }
 
