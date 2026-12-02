@@ -378,7 +378,7 @@ $w('invNo').onclick=()=>{const m=world.notes.shift();if(m)wsSend({t:'deny',to:m.
 $w('homeMy').onclick=()=>enterRoom(ownRoom());$w('worldHome').onclick=goHome;
 $w('homeSolo').onclick=()=>{$w('homeScreen').style.display='none';world.stop=true;try{world.ws&&world.ws.close()}catch(e){}window.pcwAuth=null;window.heroPlayerName=heroName;window.launchPinkGarden(false)};
 const authH=()=>({'content-type':'application/json',authorization:'Bearer '+(window.pcwAuth?window.pcwAuth.token:'')});
-async function loadFriends(){
+async async function loadFriends(){
  const el=$w('homeList'),req=$w('friendRequests');if(!el||!window.pcwAuth)return;
  try{
   const r=await fetch('/api/friends',{headers:authH()});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not load friends');
