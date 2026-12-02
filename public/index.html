@@ -223,7 +223,7 @@ function blockHouse(x,z,wall='#f4d6c7',roof='#9a6e91'){
  // stepping-stone path to the front door
  for(let i=0;i<5;i++){const p=new THREE.Mesh(new THREE.BoxGeometry(.62,.07,.48),mat(i%2?'#e9d8c8':'#f5e9d9'));p.position.set(x+(i%2-.5)*.12,.04,z+2.8+i*.72);p.rotation.y=(i%2-.5)*.08;scene.add(p)}
  // tiny flower beds at both windows
- for(let sd of [-1,1])for(let j=0;j<3;j++)flower(x+sd*1.35+(j-1)*.28,z+2.3,['#ff9fc9','#fff0a8','#d8b5f1'][j],.55,false);
+ for(let sd of [-1,1])for(let j=0;j<3;j++){box(g,.14,.08,.14,['#ff9fc9','#fff0a8','#d8b5f1'][j],sd*1.35+(j-1)*.28,.09,2.3);}
 }
 blockHouse(0,-38,'#f4d6c7','#936f9e');
 
