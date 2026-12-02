@@ -6,7 +6,7 @@ const MAX_PLAYERS = 40;
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 const TOKEN_DAYS = 365;
 const PUBLIC_ENABLED = false; // set true later to bring the public world back
-const ROOM_RE = /^(public|lobby|home:[a-z0-9_]{3,16}|w:[a-z0-9]{8})$/;
+const ROOM_RE = /^(public|lobby|city|home:[a-z0-9_]{3,16}|w:[a-z0-9]{8})$/;
 const MAX_WORLDS = 10; // extra named worlds per account
 const CHAT_VISIBLE_MS = 30 * 60 * 1000; // chat older than this is hidden from players (still kept on the server)
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -16,6 +16,7 @@ const LOOK_ENUMS = {
   face: ['none', 'glasses', 'shades'],
   neck: ['none', 'scarf', 'bowtie'],
   back: ['none', 'backpack', 'angel', 'fairy'],
+  model: ['default', 'knight', 'electrique'],
 };
 const LOOK_COLORS = ['skin', 'hair', 'shirt', 'pants', 'shoe', 'accent'];
 function cleanLook(v) {
@@ -406,6 +407,7 @@ export class World {
   async roomTitle(room) {
     if (room === 'public') return 'Public World';
     if (room === 'lobby') return 'Home screen';
+    if (room === 'city') return 'City World';
     if (room.startsWith('w:')) {
       const w = await this.ctx.storage.get(room);
       return w ? w.name : 'Private World';
