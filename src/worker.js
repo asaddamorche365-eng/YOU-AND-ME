@@ -377,7 +377,7 @@ export class World {
       .map((s) => s.deserializeAttachment())
       .filter((a) => a && room !== 'lobby')
       .map(({ id, name, g, x, z, r, w }) => ({ id, name, g, x, z, r, w }));
-    const history = await this.recentChat(room);
+    const history = room === 'lobby' ? [] : await this.recentChat(room);
     server.send(JSON.stringify({ t: 'welcome', you: id, room, title: await this.roomTitle(room), players: others, chat: history }));
     if (room !== 'lobby') this.broadcast({ t: 'join', id, name: rec.name, g: rec.gender, x: me.x, z: me.z, r: 0, w: 0 }, server, room);
     return new Response(null, { status: 101, webSocket: client });
@@ -415,6 +415,7 @@ export class World {
       ws.serializeAttachment(me);
       this.broadcast({ t: 'p', id: me.id, x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), w: me.w }, ws, room);
     } else if (m.t === 'c') {
+      if (room === 'lobby') return; // chat is private: only inside a couple world
       const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 140);
       const now = Date.now();
       if (!text || now - (me.lastChat || 0) < 700) return;
