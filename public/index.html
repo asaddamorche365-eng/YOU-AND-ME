@@ -502,16 +502,28 @@ for(const [id,fn] of [['pickBtn',pick],['giveBtn',give],['swingBtn',swingAction]
 const locations=[{name:'Starting Point',x:0,z:4,color:'#fff'},{name:'Flower Garden',x:-18,z:-13,color:'#ff7db3'},{name:'Cherry Blossom Area',x:-22,z:2,color:'#f4a5c9'},{name:'Romantic Bench',x:-7,z:-2,color:'#c78b79'},{name:'Garden Swing',x:13,z:12,color:'#9b6c76'},{name:'Lake',x:13,z:1,color:'#8bd3e0'},{name:'Hidden Garden',x:21,z:20,color:'#a2c991'},{name:'Meadow',x:-39,z:-34,color:'#d4e99b'},{name:'Picnic Grove',x:38,z:36,color:'#e9b98d'}];
 const modal=document.querySelector('#mapModal'),mapCanvas=document.querySelector('#mapCanvas'),ctx=mapCanvas.getContext('2d'),mapItems=document.querySelector('#mapItems');
 function mapXY(x,z,size=320){const pad=8,span=104;return [pad+(x+52)/span*(size-pad*2),pad+(z+52)/span*(size-pad*2)]}
-function paintMapBase(c,size){c.clearRect(0,0,size,size);c.fillStyle='#c6dfb8';c.fillRect(0,0,size,size);let seed=231;const rand=()=>((seed=(seed*1664525+1013904223)>>>0)/4294967296);c.fillStyle='#b6d4a9';for(let i=0;i<100;i++)c.fillRect(rand()*size,rand()*size,2+rand()*3,2+rand()*2);
-// Outer exploration zones
-let [mx,my]=mapXY(-39,-34,size);c.fillStyle='#d8edb5';c.beginPath();c.ellipse(mx,my,size*7/104,size*6/104,0,0,Math.PI*2);c.fill();let [gx2,gy2]=mapXY(38,36,size);c.fillStyle='#f4d6ad';c.beginPath();c.ellipse(gx2,gy2,size*8/104,size*7/104,0,0,Math.PI*2);c.fill();
-// Lake
-let [lx,ly]=mapXY(13,1,size);c.fillStyle='#9bd5e1';c.beginPath();c.ellipse(lx,ly,size*11.35/64,size*8.35/64,-.2,0,Math.PI*2);c.fill();
-// Flower garden patch
-let [fx,fy]=mapXY(-23,-18,size);c.fillStyle='#f3b8d1';c.fillRect(fx,fy,size*9/64,size*8/64);
-// Main paths
-c.strokeStyle='#fff0e3';c.lineWidth=Math.max(3,size*3.2/64);c.lineCap='round';c.lineJoin='round';c.beginPath();let pts=[[-25,15],[-15,9],[-6,10],[0,5],[9,6],[17,0],[25,-5]];pts.forEach((pt,i)=>{let q=mapXY(pt[0],pt[1],size);if(i===0)c.moveTo(q[0],q[1]);else c.lineTo(q[0],q[1])});c.stroke();}
-function drawMap(){if(!ctx)return;const size=mapCanvas.width;paintMapBase(ctx,size);for(const loc of locations){let [x,y]=mapXY(loc.x,loc.z,size);ctx.fillStyle=loc.color;ctx.beginPath();ctx.arc(x,y,Math.max(4,size/64),0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.font='bold 9px system-ui';ctx.fillStyle='#684358';ctx.fillText(loc.name,x+7,y-5)}let mine=localActor();let [px,pz]=mapXY(mine.position.x,mine.position.z,size);ctx.fillStyle='#853e67';ctx.beginPath();ctx.arc(px,pz,6,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.font='bold 10px system-ui';ctx.fillStyle='#65364e';ctx.fillText('YOU',px+8,pz+3);let [gx,gz]=mapXY(partner.position.x,partner.position.z,size);ctx.fillStyle='#e84e97';ctx.fillRect(gx-4,gz-4,8,8);ctx.strokeStyle='#fff';ctx.strokeRect(gx-4,gz-4,8,8);}
+function paintMapBase(c,size){
+ c.clearRect(0,0,size,size);
+ const bg=c.createLinearGradient(0,0,size,size);bg.addColorStop(0,'#d8efc9');bg.addColorStop(.55,'#b8d9b0');bg.addColorStop(1,'#a6cba9');c.fillStyle=bg;c.fillRect(0,0,size,size);
+ let seed=231;const rand=()=>((seed=(seed*1664525+1013904223)>>>0)/4294967296);
+ // soft terrain texture and scattered tiny garden tiles
+ for(let i=0;i<250;i++){let x=rand()*size,y=rand()*size,r=1+rand()*3;c.fillStyle=i%3?'#ffffff18':'#668e6530';c.fillRect(x,y,r,r*.7)}
+ // outer biomes
+ let [mx,my]=mapXY(-39,-34,size);c.fillStyle='#e4efb5';c.beginPath();c.ellipse(mx,my,size*7/104,size*6/104,0,0,Math.PI*2);c.fill();
+ let [gx2,gy2]=mapXY(38,36,size);c.fillStyle='#f6dfbd';c.beginPath();c.ellipse(gx2,gy2,size*8/104,size*7/104,0,0,Math.PI*2);c.fill();
+ // lakeshore with layered water and a pale shoreline
+ let [lx,ly]=mapXY(13,1,size);c.fillStyle='#f5e8c9';c.beginPath();c.ellipse(lx,ly,size*12.3/64,size*9.25/64,-.2,0,Math.PI*2);c.fill();
+ const water=c.createRadialGradient(lx-size*.04,ly-size*.04,size*.01,lx,ly,size*.18);water.addColorStop(0,'#c1edf0');water.addColorStop(1,'#72bfd2');c.fillStyle=water;c.beginPath();c.ellipse(lx,ly,size*11.35/64,size*8.35/64,-.2,0,Math.PI*2);c.fill();
+ c.strokeStyle='#ffffff88';c.lineWidth=Math.max(1,size/180);for(let i=0;i<5;i++){c.beginPath();c.ellipse(lx-size*.025,ly-size*.02+i*size*.012,size*(.045+i*.009),size*(.012+i*.002),-.2,0,Math.PI*2);c.stroke()}
+ // flower garden patch and ornamental dots
+ let [fx,fy]=mapXY(-23,-18,size);c.fillStyle='#f2bfd7';c.beginPath();c.roundRect(fx-size*.045,fy-size*.04,size*.14,size*.125, size*.025);c.fill();
+ for(let i=0;i<90;i++){c.fillStyle=['#fff4d6','#ff8fbd','#d8b5f1'][i%3];c.beginPath();c.arc(fx+rand()*size*.14-size*.045,fy+rand()*size*.125-size*.04,Math.max(1,size/210),0,Math.PI*2);c.fill()}
+ // path with soft shadow, warm paving and fine center highlight
+ const pts=[[-25,15],[-15,9],[-6,10],[0,5],[9,6],[17,0],[25,-5]];
+ c.lineCap='round';c.lineJoin='round';c.beginPath();pts.forEach((pt,i)=>{let q=mapXY(pt[0],pt[1],size);if(i===0)c.moveTo(q[0],q[1]);else c.lineTo(q[0],q[1])});
+ c.strokeStyle='#8c9d7955';c.lineWidth=Math.max(6,size*4.8/64);c.stroke();c.strokeStyle='#fff0df';c.lineWidth=Math.max(4,size*3.2/64);c.stroke();
+ c.strokeStyle='#ffffffaa';c.lineWidth=Math.max(1,size*.45/64);c.setLineDash([size*.018,size*.018]);c.stroke();c.setLineDash([]);
+}function drawMap(){if(!ctx)return;const size=mapCanvas.width;paintMapBase(ctx,size);for(const loc of locations){let [x,y]=mapXY(loc.x,loc.z,size);ctx.fillStyle=loc.color;ctx.beginPath();ctx.arc(x,y,Math.max(4,size/64),0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.font='bold 9px system-ui';ctx.fillStyle='#684358';ctx.fillText(loc.name,x+7,y-5)}let mine=localActor();let [px,pz]=mapXY(mine.position.x,mine.position.z,size);ctx.fillStyle='#853e67';ctx.beginPath();ctx.arc(px,pz,6,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.font='bold 10px system-ui';ctx.fillStyle='#65364e';ctx.fillText('YOU',px+8,pz+3);let [gx,gz]=mapXY(partner.position.x,partner.position.z,size);ctx.fillStyle='#e84e97';ctx.fillRect(gx-4,gz-4,8,8);ctx.strokeStyle='#fff';ctx.strokeRect(gx-4,gz-4,8,8);}
 locations.forEach(l=>{let b=document.createElement('button');b.className='mapItem';b.textContent='📍 '+l.name;b.onclick=()=>{guideTarget=new THREE.Vector3(l.x,0,l.z);modal.style.display='none';say('Heading toward '+l.name+' · follow the pink marker')};mapItems.appendChild(b)});
 document.getElementById('mapBtn').onclick=()=>{try{drawMap();modal.style.display='grid'}catch(err){console.warn('Map drawing failed safely',err);say('Map temporarily unavailable — keep exploring')}};try{drawMap();drawMini()}catch(initMapErr){console.warn('Initial map paint skipped',initMapErr)}document.getElementById('closeMap').onclick=()=>modal.style.display='none';modal.addEventListener('click',e=>{if(e.target===modal)modal.style.display='none'});
 // Stable live mini-map renderer; same world coordinate transform as full map
